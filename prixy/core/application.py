@@ -13,6 +13,12 @@ from prixy.brain.router import BrainCoordinator
 from prixy.config.settings import Settings, get_settings
 from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
 from prixy.core.logging import get_logger, setup_logging
+from prixy.integrations.music import (
+    GetNowPlayingAction,
+    MacOSAppleMusicAdapter,
+    MusicControlAction,
+    PlayMusicAction,
+)
 from prixy.voice.pipeline import VoicePipeline
 
 logger = get_logger("application")
@@ -107,9 +113,15 @@ class PrixyApplication:
         return await self.brain.process_query(text)
 
     def register_builtin_actions(self) -> None:
-        """Register default low-risk diagnostics actions."""
+        """Register default low-risk diagnostics and media control actions."""
         self.action_registry.register(GetSystemStatusAction())
         self.action_registry.register(SpeakTextAction(self.voice_pipeline))
+
+        # Apple Music Integration
+        music_adapter = MacOSAppleMusicAdapter()
+        self.action_registry.register(PlayMusicAction(music_adapter))
+        self.action_registry.register(MusicControlAction(music_adapter))
+        self.action_registry.register(GetNowPlayingAction(music_adapter))
 
     async def start(self) -> None:
         """Start the application and its background workers."""
