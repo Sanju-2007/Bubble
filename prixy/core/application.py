@@ -25,6 +25,12 @@ from prixy.integrations.whatsapp import (
     MacOSWhatsAppAdapter,
     SearchContactsAction,
 )
+from prixy.memory import (
+    ForgetMemoryAction,
+    MemoryManager,
+    RecallMemoriesAction,
+    RememberFactAction,
+)
 from prixy.voice.pipeline import VoicePipeline
 
 logger = get_logger("application")
@@ -105,6 +111,7 @@ class PrixyApplication:
         if self.enable_voice:
             self.voice_pipeline = VoicePipeline(event_bus=self.event_bus)
 
+        self.memory = MemoryManager()
         self.brain = BrainCoordinator(
             event_bus=self.event_bus,
             action_registry=self.action_registry,
@@ -116,6 +123,11 @@ class PrixyApplication:
 
     async def process_user_text(self, text: str) -> str:
         """Process a text command directly through the AI Brain."""
+        # Inject current memory context into system prompt
+        mem_context = self.memory.get_prompt_context()
+        if mem_context:
+            from prixy.brain.prompt_templates import get_system_prompt
+            self.brain.context.set_system_prompt(get_system_prompt(mem_context))
         return await self.brain.process_query(text)
 
     def register_builtin_actions(self) -> None:
@@ -134,6 +146,11 @@ class PrixyApplication:
         self.action_registry.register(InitiateWhatsAppCallAction(whatsapp_adapter))
         self.action_registry.register(EndWhatsAppCallAction(whatsapp_adapter))
         self.action_registry.register(SearchContactsAction(whatsapp_adapter))
+
+        # Personal Memory Integration
+        self.action_registry.register(RememberFactAction(self.memory))
+        self.action_registry.register(RecallMemoriesAction(self.memory))
+        self.action_registry.register(ForgetMemoryAction(self.memory))
 
     async def start(self) -> None:
         """Start the application and its background workers."""
