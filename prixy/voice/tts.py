@@ -189,6 +189,9 @@ class TTSManager:
 
         if engine:
             self.engine = engine
+        elif settings.openai_base_url and any(k in settings.openai_base_url.lower() for k in ("groq", "ollama", "11434")):
+            # Groq & Ollama do not have cloud TTS endpoints; use high-performance native macOS TTS
+            self.engine = MacOSSynthesisTTS(voice=settings.voice_name)
         elif settings.openai_api_key and HAS_OPENAI:
             self.engine = OpenAI_TTS(
                 api_key=settings.openai_api_key,

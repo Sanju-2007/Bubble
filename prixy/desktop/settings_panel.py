@@ -149,13 +149,25 @@ class SettingsPanel(QDialog):  # type: ignore
         root.addWidget(title)
 
         # ── AI Settings ────────────────────────────────────────────────────
-        ai_group = QGroupBox("AI Settings")
+        ai_group = QGroupBox("AI Provider & Model Settings")
         ai_form = QFormLayout(ai_group)
         ai_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
         ai_form.setSpacing(10)
 
+        self._provider_combo = QComboBox()
+        self._provider_combo.addItems([
+            "OpenAI (Official)",
+            "Groq (Free Cloud - Llama 3.3)",
+            "Ollama (Local Mac M2 - Free)",
+            "Custom Base URL",
+        ])
+        self._provider_combo.currentIndexChanged.connect(self._on_provider_changed)
+
+        self._base_url_input = QLineEdit()
+        self._base_url_input.setPlaceholderText("https://api.openai.com/v1")
+
         self._api_key_input = QLineEdit()
-        self._api_key_input.setPlaceholderText("sk-…")
+        self._api_key_input.setPlaceholderText("sk-… or gsk_…")
         self._api_key_input.setEchoMode(QLineEdit.EchoMode.Password)
 
         show_key_btn = QPushButton("👁")
@@ -177,10 +189,13 @@ class SettingsPanel(QDialog):  # type: ignore
         key_row.addWidget(show_key_btn)
 
         self._model_combo = QComboBox()
-        self._model_combo.addItems(["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"])
+        self._model_combo.setEditable(True)
+        self._model_combo.addItems(["gpt-4o-mini", "gpt-4o", "llama-3.3-70b-versatile", "llama3.2"])
 
-        ai_form.addRow("OpenAI API Key:", key_container)
-        ai_form.addRow("Chat Model:", self._model_combo)
+        ai_form.addRow("AI Provider:", self._provider_combo)
+        ai_form.addRow("Base URL:", self._base_url_input)
+        ai_form.addRow("API Key:", key_container)
+        ai_form.addRow("Model:", self._model_combo)
         root.addWidget(ai_group)
 
         # ── Voice Settings ─────────────────────────────────────────────────
@@ -257,10 +272,49 @@ class SettingsPanel(QDialog):  # type: ignore
         btn_row.addWidget(save_btn)
         root.addLayout(btn_row)
 
+    # ── Provider presets ───────────────────────────────────────────────────
+
+    def _on_provider_changed(self, index: int) -> None:
+        """Update Base URL and Model suggestions when the provider changes."""
+        text = self._provider_combo.currentText()
+        if "Groq" in text:
+            self._base_url_input.setText("https://api.groq.com/openai/v1")
+            self._base_url_input.setEnabled(False)
+            self._api_key_input.setPlaceholderText("gsk_… (Get free from console.groq.com)")
+            self._model_combo.clear()
+            self._model_combo.addItems(["llama-3.3-70b-versatile", "llama-3.1-8b-instant"])
+        elif "Ollama" in text:
+            self._base_url_input.setText("http://localhost:11434/v1")
+            self._base_url_input.setEnabled(False)
+            self._api_key_input.setText("ollama")
+            self._model_combo.clear()
+            self._model_combo.addItems(["llama3.2", "mistral", "qwen2.5:7b"])
+        elif "Custom" in text:
+            self._base_url_input.setEnabled(True)
+            self._base_url_input.setPlaceholderText("https://your-custom-endpoint/v1")
+        else:  # OpenAI
+            self._base_url_input.setText("")
+            self._base_url_input.setEnabled(False)
+            self._api_key_input.setPlaceholderText("sk-…")
+            self._model_combo.clear()
+            self._model_combo.addItems(["gpt-4o-mini", "gpt-4o", "gpt-4-turbo"])
+
     # ── Helpers ────────────────────────────────────────────────────────────
 
     def _load_values(self) -> None:
         """Populate fields from current settings."""
+        # Provider & Base URL
+        base_url = getattr(self._settings, "openai_base_url", None) or ""
+        self._base_url_input.setText(base_url)
+        if "groq" in base_url.lower():
+            self._provider_combo.setCurrentIndex(1)
+        elif "11434" in base_url or "ollama" in base_url.lower():
+            self._provider_combo.setCurrentIndex(2)
+        elif base_url:
+            self._provider_combo.setCurrentIndex(3)
+        else:
+            self._provider_combo.setCurrentIndex(0)
+
         # API Key — try keyring first, fall back to env/settings
         try:
             import keyring
@@ -273,6 +327,8 @@ class SettingsPanel(QDialog):  # type: ignore
         idx = self._model_combo.findText(self._settings.openai_model_chat)
         if idx >= 0:
             self._model_combo.setCurrentIndex(idx)
+        elif self._settings.openai_model_chat:
+            self._model_combo.setEditText(self._settings.openai_model_chat)
 
         # Voice
         idx = self._voice_combo.findText(self._settings.voice_name)
@@ -301,11 +357,15 @@ class SettingsPanel(QDialog):  # type: ignore
                 logger.warning(f"Keyring unavailable, key not persisted: {exc}")
 
         # Update in-memory settings (takes effect until next restart for other values)
+        base_url = self._base_url_input.text().strip()
+        self._settings.openai_base_url = base_url if base_url else None
         self._settings.openai_model_chat = self._model_combo.currentText()
         self._settings.voice_name = self._voice_combo.currentText()
 
         logger.info(
-            f"Settings saved — model={self._settings.openai_model_chat}, "
+            f"Settings saved — provider={self._provider_combo.currentText()}, "
+            f"base_url={self._settings.openai_base_url}, "
+            f"model={self._settings.openai_model_chat}, "
             f"voice={self._settings.voice_name}"
         )
 
