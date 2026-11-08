@@ -19,6 +19,12 @@ from prixy.integrations.music import (
     MusicControlAction,
     PlayMusicAction,
 )
+from prixy.integrations.whatsapp import (
+    EndWhatsAppCallAction,
+    InitiateWhatsAppCallAction,
+    MacOSWhatsAppAdapter,
+    SearchContactsAction,
+)
 from prixy.voice.pipeline import VoicePipeline
 
 logger = get_logger("application")
@@ -122,6 +128,12 @@ class PrixyApplication:
         self.action_registry.register(PlayMusicAction(music_adapter))
         self.action_registry.register(MusicControlAction(music_adapter))
         self.action_registry.register(GetNowPlayingAction(music_adapter))
+
+        # WhatsApp Calling Integration
+        whatsapp_adapter = MacOSWhatsAppAdapter()
+        self.action_registry.register(InitiateWhatsAppCallAction(whatsapp_adapter))
+        self.action_registry.register(EndWhatsAppCallAction(whatsapp_adapter))
+        self.action_registry.register(SearchContactsAction(whatsapp_adapter))
 
     async def start(self) -> None:
         """Start the application and its background workers."""

@@ -1,0 +1,95 @@
+"""Unit and safety tests for WhatsApp Calling and Confirmation Flow."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from prixy.actions.base import ActionContext
+from prixy.integrations.whatsapp.actions import (
+    EndWhatsAppCallAction,
+    InitiateWhatsAppCallAction,
+    SearchContactsAction,
+)
+from prixy.integrations.whatsapp.base import Contact
+from prixy.integrations.whatsapp.contacts import ContactBookManager
+from prixy.integrations.whatsapp.macos_whatsapp import MacOSWhatsAppAdapter
+
+
+class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
+    """Test suite for WhatsApp calling safety barriers, contact disambiguation, and confirmations."""
+
+    async def asyncSetUp(self) -> None:
+        self.temp_dir = tempfile.TemporaryDirectory()
+        contacts_file = Path(self.temp_dir.name) / "test_contacts.json"
+        self.contact_book = ContactBookManager(filepath=contacts_file)
+
+        # Populate controlled test contacts
+        self.contact_book._contacts = [
+            Contact(name="Rahul Sharma", phone_number="+14155551111", contact_id="c_1"),
+            Contact(name="Rahul Verma", phone_number="+14155552222", contact_id="c_2"),
+            Contact(name="Alice Wonderland", phone_number="+14155553333", contact_id="c_3"),
+        ]
+        self.contact_book._save()
+
+        self.adapter = MacOSWhatsAppAdapter(contact_book=self.contact_book, mock_mode=True)
+        self.call_action = InitiateWhatsAppCallAction(self.adapter)
+        self.end_action = EndWhatsAppCallAction(self.adapter)
+        self.search_action = SearchContactsAction(self.adapter)
+
+    async def asyncTearDown(self) -> None:
+        self.temp_dir.cleanup()
+
+    async def test_non_existent_contact(self) -> None:
+        ctx = ActionContext()
+        res = await self.call_action.execute({"contact_name": "Unknown Person"}, ctx)
+        self.assertFalse(res.success)
+        self.assertIn("No contact found", res.error)
+        self.assertIn("couldn't find", res.message)
+
+    async def test_ambiguous_contact_triggers_clarification(self) -> None:
+        # Searching "Rahul" matches both "Rahul Sharma" and "Rahul Verma"
+        ctx = ActionContext()
+        res = await self.call_action.execute({"contact_name": "Rahul"}, ctx)
+
+        self.assertFalse(res.success)
+        self.assertEqual(res.error, "Ambiguous contact query.")
+        self.assertIn("Rahul Sharma", res.message)
+        self.assertIn("Rahul Verma", res.message)
+        self.assertIn("Which specific person would you like to call?", res.message)
+
+    async def test_mandatory_confirmation_intercepts_unconfirmed_call(self) -> None:
+        # Exact match for Alice Wonderland, but user has not yet confirmed
+        ctx = ActionContext(confirmed_by_user=False)
+        res = await self.call_action.execute({"contact_name": "Alice Wonderland"}, ctx)
+
+        self.assertFalse(res.success)
+        self.assertTrue(res.requires_confirmation)
+        self.assertIn("I found Alice Wonderland. Should I call them on WhatsApp?", res.confirmation_prompt)
+        self.assertEqual(res.data["contact_name"], "Alice Wonderland")
+
+    async def test_confirmed_call_initiates_successfully(self) -> None:
+        # User has explicitly confirmed the action
+        ctx = ActionContext(confirmed_by_user=True)
+        res = await self.call_action.execute({"contact_name": "Alice Wonderland"}, ctx)
+
+        self.assertTrue(res.success)
+        self.assertFalse(res.requires_confirmation)
+        self.assertEqual(res.data["status"], "initiated")
+        self.assertIn("Initiating your WhatsApp call to Alice Wonderland", res.message)
+
+    async def test_end_call_action(self) -> None:
+        ctx = ActionContext()
+        res = await self.end_action.execute({}, ctx)
+        self.assertTrue(res.success)
+        self.assertEqual(res.message, "Ended WhatsApp call.")
+
+    async def test_search_contacts_action(self) -> None:
+        ctx = ActionContext()
+        res = await self.search_action.execute({"query": "Alice"}, ctx)
+        self.assertTrue(res.success)
+        self.assertEqual(len(res.data), 1)
+        self.assertEqual(res.data[0]["name"], "Alice Wonderland")
+
+
+if __name__ == "__main__":
+    unittest.main()
