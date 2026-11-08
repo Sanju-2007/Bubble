@@ -97,3 +97,4 @@ Prixy will store your key directly in the encrypted **macOS Keychain** using the
    ```bash
    OPENAI_API_KEY=sk-proj-your-real-key-here
    ```
+

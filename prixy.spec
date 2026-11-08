@@ -100,3 +100,4 @@ app = BUNDLE(
         "NSSpeechRecognitionUsageDescription": "Prixy transcribes your spoken commands using natural speech processing.",
     },
 )
+

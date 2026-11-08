@@ -33,9 +33,101 @@ def parse_arguments() -> argparse.Namespace:
         "--ask", type=str, help="Process a natural language text query through the AI Brain and print response."
     )
     parser.add_argument(
+        "-i", "--interactive", action="store_true", help="Start an interactive chat session in the terminal."
+    )
+    parser.add_argument(
+        "--inspect-memory", action="store_true", help="Inspect stored preferences and facts in the SQLite memory database."
+    )
+    parser.add_argument(
+        "--test-audio", action="store_true", help="Run microphone and speech synthesis audio hardware diagnostics."
+    )
+    parser.add_argument(
         "--no-gui", action="store_true", help="Run headless (no desktop window)."
     )
     return parser.parse_args()
+
+
+async def run_interactive() -> int:
+    """Run an interactive conversational chat session directly in the terminal."""
+    app = PrixyApplication(enable_voice=False)
+    await app.start()
+    print("\n" + "=" * 55)
+    print("   🔮  Prixy Interactive Terminal Mode")
+    print("   Type 'exit', 'quit', or press Ctrl+C to exit")
+    print("=" * 55 + "\n")
+    try:
+        while True:
+            try:
+                user_input = input("You: ").strip()
+            except EOFError:
+                break
+            if not user_input:
+                continue
+            if user_input.lower() in ("exit", "quit", "q"):
+                print("\nGoodbye!\n")
+                break
+            response = await app.process_user_text(user_input)
+            print(f"\nPrixy: {response}\n")
+    except (KeyboardInterrupt, SystemExit):
+        print("\nSession ended.")
+    finally:
+        await app.stop()
+    return 0
+
+
+async def run_inspect_memory() -> int:
+    """Print stored preferences, facts, and task history."""
+    from prixy.memory import MemoryManager
+    mem = MemoryManager()
+    prefs = mem.storage.list_preferences()
+    facts = mem.storage.get_all_memories()
+    tasks = mem.storage.get_recent_tasks(limit=5)
+    print("\n" + "=" * 55)
+    print("        💾  Prixy Local Memory Inspection")
+    print("=" * 55)
+    print("\n[User Preferences]")
+    if prefs:
+        for p in prefs:
+            print(f"  • {p['key']} = {p['value']} ({p['category']})")
+    else:
+        print("  (No preferences stored yet)")
+
+    print("\n[Long-Term Memories & Facts]")
+    if facts:
+        for f in facts:
+            print(f"  • [{f['id']}] {f['memory_text']} (Category: {f['category']})")
+    else:
+        print("  (No facts stored yet)")
+
+    print("\n[Recent Task History]")
+    if tasks:
+        for t in tasks:
+            print(f"  • {t['action_name']} -> {t['status']}")
+    else:
+        print("  (No task history recorded yet)")
+    print("\n" + "=" * 55 + "\n")
+    return 0
+
+
+async def run_test_audio() -> int:
+    """Run audio recorder and speech synthesis diagnostics."""
+    from prixy.voice.audio_io import AudioRecorder
+    from prixy.voice.tts import TTSManager
+    print("\n" + "=" * 55)
+    print("        🎙️  Prixy Audio Diagnostics")
+    print("=" * 55)
+    rec = AudioRecorder()
+    rec.start()
+    print("• Testing microphone capture (recording 1.5 seconds)...")
+    await asyncio.sleep(1.5)
+    pcm = rec.get_recorded_pcm()
+    rec.stop()
+    print(f"• Audio recorder bytes captured: {len(pcm)}")
+    tts = TTSManager()
+    print("• Testing speech synthesis...")
+    await tts.speak("Prixy audio diagnostics completed successfully.")
+    print("✓ Audio subsystem test complete!\n")
+    return 0
 
 
 async def run_headless(status_only: bool = False, ask_query: str | None = None) -> int:
@@ -121,6 +213,27 @@ def run_gui() -> int:
 def main() -> None:
     """CLI entry point for Prixy."""
     args = parse_arguments()
+
+    if args.interactive:
+        try:
+            sys.exit(asyncio.run(run_interactive()))
+        except Exception as e:
+            print(f"Interactive mode error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.inspect_memory:
+        try:
+            sys.exit(asyncio.run(run_inspect_memory()))
+        except Exception as e:
+            print(f"Memory inspection error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.test_audio:
+        try:
+            sys.exit(asyncio.run(run_test_audio()))
+        except Exception as e:
+            print(f"Audio test error: {e}", file=sys.stderr)
+            sys.exit(1)
 
     # CLI-only modes
     if args.status or args.ask or args.no_gui:
