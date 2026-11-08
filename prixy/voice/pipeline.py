@@ -55,7 +55,13 @@ class VoicePipeline:
             self.wake_word_manager = WakeWordManager(recorder=self.recorder, event_bus=self.event_bus)
 
         self._is_listening = False
-        self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._is_speaking = False
+        self._main_loop: Optional[asyncio.AbstractEventLoop] = None
+        try:
+            self._main_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+
         self._active_utterance_chunks: list[bytes] = []
         self._listening_start_time: float = 0.0
 
@@ -64,6 +70,8 @@ class VoicePipeline:
 
         # Wire up EventBus listeners
         self.event_bus.subscribe(EventType.LISTENING_STARTED, self._handle_listening_started)
+        self.event_bus.subscribe(EventType.SPEAKING_STARTED, self._handle_speaking_started)
+        self.event_bus.subscribe(EventType.SPEAKING_STOPPED, self._handle_speaking_stopped)
         self.event_bus.subscribe(EventType.SPEAKING_INTERRUPTED, self._handle_speaking_interrupted)
 
     def _play_wake_chime(self) -> None:
@@ -90,6 +98,26 @@ class VoicePipeline:
         """Handle listening request from EventBus."""
         if not self._is_listening:
             self.start_listening(play_chime=event.source == "wake_word")
+
+    def _handle_speaking_started(self, event: Event) -> None:
+        """Pause wake word detection while assistant speaks to prevent hearing its own voice."""
+        self._is_speaking = True
+        if self.wake_word_manager:
+            self.wake_word_manager.stop()
+
+    def _handle_speaking_stopped(self, event: Event) -> None:
+        """Resume wake word detection after speech output with brief grace period for room echo."""
+        self._is_speaking = False
+        loop = self._main_loop
+        if loop and loop.is_running():
+            loop.call_later(0.6, self._resume_wake_word_if_idle)
+        else:
+            self._resume_wake_word_if_idle()
+
+    def _resume_wake_word_if_idle(self) -> None:
+        if not self._is_speaking and not self._is_listening:
+            if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                self.wake_word_manager.start()
 
     def _handle_speaking_interrupted(self, event: Event) -> None:
         """Handle speech interruption."""
@@ -168,17 +196,21 @@ class VoicePipeline:
         self._active_utterance_chunks.clear()
 
         if not pcm_bytes:
-            if self.wake_word_manager and self.wake_word_manager.is_enabled:
+            if self.wake_word_manager and self.wake_word_manager.is_enabled and not self._is_speaking:
                 self.wake_word_manager.start()
             return
 
         wav_bytes = pcm_to_wav_bytes(pcm_bytes, self.recorder.sample_rate)
 
-        try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(self._transcribe_and_dispatch(wav_bytes))
-        except RuntimeError:
-            asyncio.run(self._transcribe_and_dispatch(wav_bytes))
+        # Dispatch onto the main event loop safely across thread boundaries
+        if self._main_loop and self._main_loop.is_running():
+            asyncio.run_coroutine_threadsafe(self._transcribe_and_dispatch(wav_bytes), self._main_loop)
+        else:
+            try:
+                loop = asyncio.get_running_loop()
+                loop.create_task(self._transcribe_and_dispatch(wav_bytes))
+            except RuntimeError:
+                asyncio.run(self._transcribe_and_dispatch(wav_bytes))
 
     async def _transcribe_and_dispatch(self, wav_bytes: bytes) -> None:
         """Transcribe speech audio and notify system."""
@@ -217,9 +249,10 @@ class VoicePipeline:
             )
 
         finally:
-            # Resume wake-word background listening
-            if self.wake_word_manager and self.wake_word_manager.is_enabled:
-                self.wake_word_manager.start()
+            # Resume wake-word background listening only if not speaking or listening
+            if not self._is_speaking and not self._is_listening:
+                if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                    self.wake_word_manager.start()
 
     async def speak(self, text: str) -> None:
         """Speak out loud through TTS."""
@@ -227,6 +260,11 @@ class VoicePipeline:
 
     def start(self) -> None:
         """Start background listeners (hotkey and local wake word)."""
+        try:
+            self._main_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            pass
+
         if self.hotkey_listener:
             self.hotkey_listener.start()
         if self.wake_word_manager and self.wake_word_manager.is_enabled:

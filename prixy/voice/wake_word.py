@@ -43,11 +43,11 @@ class LocalSpectralWakeEngine(WakeWordEngine):
 
     def __init__(self, sensitivity: float = 0.5) -> None:
         self.sensitivity = sensitivity
-        self.threshold = max(0.008, 0.02 * (1.5 - sensitivity))  # Responsive on MacBook Air M2 mics
+        self.threshold = max(0.035, 0.05 * (1.5 - sensitivity))  # Filter room noise, trigger on speech
         self._energy_history: list[float] = []
         self._max_history = 35  # ~1.1 seconds of audio
         self._last_trigger_time: float = 0.0
-        self._cooldown_seconds: float = 1.5  # Prevent rapid double-triggers
+        self._cooldown_seconds: float = 2.0  # Prevent rapid double-triggers
 
     def reset(self) -> None:
         self._energy_history.clear()
@@ -70,11 +70,11 @@ class LocalSpectralWakeEngine(WakeWordEngine):
         mean_energy = float(np.mean(energies))
 
         # Check for dynamic speech rhythm: burst above threshold with contrast over background
-        if peak_energy > self.threshold and peak_energy > (mean_energy * 1.8):
-            # Syllabic cadence check: presence of voice pulse in window
+        if peak_energy > self.threshold and peak_energy > (mean_energy * 2.2):
+            # Syllabic cadence check: presence of distinct syllable transitions ("Hey" + "Prixy")
             diffs = np.diff(energies > self.threshold)
             transitions = int(np.sum(diffs))
-            if transitions >= 1:  # Syllable activity detected
+            if transitions >= 2:
                 self._last_trigger_time = now
                 self.reset()
                 logger.info(f"Local wake-word detected! (peak_rms={peak_energy:.4f}, transitions={transitions})")

@@ -50,7 +50,7 @@ class WhisperAPI_STT(STTEngine):
             self._client = AsyncOpenAI(**client_kwargs)
 
     async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:
-        if not self._client:
+        if not self.api_key:
             raise RuntimeError("OpenAI client not configured or missing API key.")
 
         if len(audio_wav_bytes) == 0:
@@ -62,12 +62,28 @@ class WhisperAPI_STT(STTEngine):
 
         logger.info(f"Submitting {len(audio_wav_bytes)} bytes of audio to OpenAI Whisper API...")
         try:
-            kwargs = {"model": self.model, "file": audio_file}
-            if language:
-                kwargs["language"] = language
+            # Create AsyncOpenAI client bound to currently active event loop to prevent 'Event loop is closed'
+            client_kwargs: dict[str, Any] = {"api_key": self.api_key}
+            if self.base_url:
+                client_kwargs["base_url"] = self.base_url
+            client = AsyncOpenAI(**client_kwargs)
 
-            response = await self._client.audio.transcriptions.create(**kwargs)
+            kwargs = {
+                "model": self.model,
+                "file": audio_file,
+                "language": language or "en",
+                "prompt": "Hey Prixy, Hey Siri, play music, pause, volume, call on WhatsApp, send message.",
+            }
+
+            response = await client.audio.transcriptions.create(**kwargs)
             transcript = response.text.strip()
+
+            # Filter common Whisper artifacts on silence/ambient breath
+            lower_clean = transcript.lower().strip(" .!?,")
+            if lower_clean in ("thank you", "thanks for watching", "you", "bye"):
+                logger.info(f"Filtered Whisper silence artifact: '{transcript}'")
+                return ""
+
             logger.info(f"Transcription received: \"{transcript}\"")
             return transcript
         except Exception as e:
