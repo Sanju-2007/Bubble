@@ -99,14 +99,18 @@ class OpenAILLMClient(BaseLLMClient):
     ) -> None:
         settings = get_settings()
         self.api_key = api_key or settings.openai_api_key
+        self.base_url = settings.openai_base_url
         self.model = model or settings.openai_model_chat
         self._client: Optional[AsyncOpenAI] = None
 
         if self.api_key and HAS_OPENAI:
-            self._client = AsyncOpenAI(
-                api_key=self.api_key,
-                timeout=REQUEST_TIMEOUT_S,
-            )
+            client_kwargs: dict[str, Any] = {
+                "api_key": self.api_key,
+                "timeout": REQUEST_TIMEOUT_S,
+            }
+            if self.base_url:
+                client_kwargs["base_url"] = self.base_url
+            self._client = AsyncOpenAI(**client_kwargs)
 
     async def generate_response(
         self,

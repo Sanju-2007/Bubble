@@ -34,13 +34,18 @@ class STTEngine(ABC):
 class WhisperAPI_STT(STTEngine):
     """OpenAI Whisper cloud transcription service."""
 
-    def __init__(self, api_key: Optional[str] = None, model: str = "whisper-1") -> None:
+    def __init__(self, api_key: Optional[str] = None, model: str = "whisper-1", base_url: Optional[str] = None) -> None:
+        settings = get_settings()
         self.model = model
-        self.api_key = api_key or get_settings().openai_api_key
+        self.api_key = api_key or settings.openai_api_key
+        self.base_url = base_url or settings.openai_base_url
         self._client: Optional[AsyncOpenAI] = None
 
         if self.api_key and HAS_OPENAI:
-            self._client = AsyncOpenAI(api_key=self.api_key)
+            client_kwargs: dict[str, Any] = {"api_key": self.api_key}
+            if self.base_url:
+                client_kwargs["base_url"] = self.base_url
+            self._client = AsyncOpenAI(**client_kwargs)
 
     async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:
         if not self._client:

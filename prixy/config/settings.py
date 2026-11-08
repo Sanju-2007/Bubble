@@ -54,6 +54,7 @@ class Settings:
 
     # OpenAI API Configuration
     openai_api_key: Optional[str] = None
+    openai_base_url: Optional[str] = None
     openai_model_chat: str = "gpt-4o-mini"
     openai_model_reasoning: str = "gpt-4o"
 
@@ -127,6 +128,7 @@ class Settings:
 
         # Populate settings
         self.openai_api_key = os.environ.get("OPENAI_API_KEY", file_env.get("OPENAI_API_KEY"))
+        self.openai_base_url = os.environ.get("OPENAI_BASE_URL", file_env.get("OPENAI_BASE_URL"))
         if not self.openai_api_key and HAS_KEYRING:
             try:
                 self.openai_api_key = keyring.get_password(SERVICE_NAME, "openai_api_key")
