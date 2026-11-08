@@ -94,3 +94,4 @@ class HotkeyListener:
 
         self._is_running = False
         logger.info("Global hotkey listener stopped.")
+

@@ -226,3 +226,4 @@ class AudioPlayer:
                 logger.warning(f"Error stopping playback: {e}")
         self._is_playing = False
         logger.info("Audio playback interrupted/stopped.")
+

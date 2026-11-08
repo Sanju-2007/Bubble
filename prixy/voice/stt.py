@@ -107,3 +107,4 @@ class STTManager:
             logger.warning(f"Primary STT failed ({e}). Falling back to MockSTT.")
             fallback = MockSTT(default_transcript="What is the system status?")
             return await fallback.transcribe(audio_wav_bytes, language=language)
+

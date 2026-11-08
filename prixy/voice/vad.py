@@ -108,3 +108,4 @@ class VoiceActivityDetector:
             return VADState.SPEECH_ENDED
 
         return self._state
+

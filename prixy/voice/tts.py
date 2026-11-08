@@ -62,14 +62,25 @@ class MacOSSynthesisTTS(TTSEngine):
 
         logger.info(f"macOS TTS speaking: \"{text[:60]}...\"")
         try:
-            # Run in a background thread to prevent blocking the async loop
+            # Run in a background thread with a safety timeout to prevent hanging
             loop = asyncio.get_running_loop()
             self._current_process = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
-            await loop.run_in_executor(None, self._current_process.wait)
+
+            def _wait_proc() -> None:
+                if self._current_process:
+                    try:
+                        self._current_process.wait(timeout=5.0)
+                    except subprocess.TimeoutExpired:
+                        try:
+                            self._current_process.terminate()
+                        except Exception:
+                            pass
+
+            await loop.run_in_executor(None, _wait_proc)
         except Exception as e:
             logger.error(f"Error during macOS speech synthesis: {e}")
         finally:

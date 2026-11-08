@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLevel
 from prixy.actions.registry import ActionRegistry, get_action_registry
+from prixy.brain.router import BrainCoordinator
 from prixy.config.settings import Settings, get_settings
 from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
 from prixy.core.logging import get_logger, setup_logging
@@ -92,8 +93,18 @@ class PrixyApplication:
         if self.enable_voice:
             self.voice_pipeline = VoicePipeline(event_bus=self.event_bus)
 
+        self.brain = BrainCoordinator(
+            event_bus=self.event_bus,
+            action_registry=self.action_registry,
+            voice_pipeline=self.voice_pipeline,
+        )
+
         self._is_running: bool = False
         self._shutdown_event = asyncio.Event()
+
+    async def process_user_text(self, text: str) -> str:
+        """Process a text command directly through the AI Brain."""
+        return await self.brain.process_query(text)
 
     def register_builtin_actions(self) -> None:
         """Register default low-risk diagnostics actions."""
