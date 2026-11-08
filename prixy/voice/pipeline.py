@@ -16,6 +16,7 @@ from prixy.voice.hotkey import HotkeyListener
 from prixy.voice.stt import STTManager
 from prixy.voice.tts import TTSManager
 from prixy.voice.vad import VADState, VoiceActivityDetector
+from prixy.voice.wake_word import WakeWordManager
 
 logger = get_logger("voice.pipeline")
 
@@ -31,6 +32,7 @@ class VoicePipeline:
         tts: Optional[TTSManager] = None,
         event_bus: Optional[EventBus] = None,
         enable_hotkey: bool = True,
+        enable_wake_word: bool = True,
     ) -> None:
         self.event_bus = event_bus or get_event_bus()
         self.recorder = recorder or AudioRecorder()
@@ -38,10 +40,15 @@ class VoicePipeline:
         self.stt = stt or STTManager()
         self.tts = tts or TTSManager()
         self.enable_hotkey = enable_hotkey
+        self.enable_wake_word = enable_wake_word
 
         self.hotkey_listener: Optional[HotkeyListener] = None
         if self.enable_hotkey:
             self.hotkey_listener = HotkeyListener(on_trigger=self._on_hotkey_activated)
+
+        self.wake_word_manager: Optional[WakeWordManager] = None
+        if self.enable_wake_word:
+            self.wake_word_manager = WakeWordManager(recorder=self.recorder, event_bus=self.event_bus)
 
         self._is_listening = False
         self._loop: Optional[asyncio.AbstractEventLoop] = None
@@ -85,6 +92,10 @@ class VoicePipeline:
 
         # Interrupt any speech in progress
         self.tts.stop()
+
+        # Temporarily pause wake-word detection while capturing utterance
+        if self.wake_word_manager:
+            self.wake_word_manager.stop()
 
         self._is_listening = True
         self.vad.reset()
@@ -156,20 +167,30 @@ class VoicePipeline:
                 )
             )
 
+        finally:
+            # Resume wake-word background listening
+            if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                self.wake_word_manager.start()
+
     async def speak(self, text: str) -> None:
         """Speak out loud through TTS."""
         await self.tts.speak(text)
 
     def start(self) -> None:
-        """Start background listeners (such as hotkey)."""
+        """Start background listeners (hotkey and local wake word)."""
         if self.hotkey_listener:
             self.hotkey_listener.start()
+        if self.wake_word_manager and self.wake_word_manager.is_enabled:
+            self.recorder.start()
+            self.wake_word_manager.start()
         logger.info("VoicePipeline initialized and ready.")
 
     def stop(self) -> None:
         """Stop all audio streams and hotkey listeners."""
         self.stop_listening()
         self.tts.stop()
+        if self.wake_word_manager:
+            self.wake_word_manager.stop()
         if self.hotkey_listener:
             self.hotkey_listener.stop()
         logger.info("VoicePipeline shutdown.")
