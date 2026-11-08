@@ -13,13 +13,14 @@ class TestSettings(unittest.TestCase):
     """Test suite for configuration loading, typing, and precedence."""
 
     def test_default_settings(self) -> None:
-        settings = Settings()
-        self.assertEqual(settings.openai_model_chat, "gpt-4o-mini")
-        self.assertEqual(settings.openai_model_reasoning, "gpt-4o")
-        self.assertEqual(settings.voice_name, "nova")
-        self.assertTrue(settings.wake_word_enabled)
-        self.assertTrue(settings.data_dir.exists())
-        self.assertTrue(settings.logs_dir.exists())
+        with patch("prixy.config.settings._read_env_file", return_value={}):
+            settings = Settings()
+            self.assertEqual(settings.openai_model_chat, "gpt-4o-mini")
+            self.assertEqual(settings.openai_model_reasoning, "gpt-4o")
+            self.assertEqual(settings.voice_name, "nova")
+            self.assertTrue(settings.wake_word_enabled)
+            self.assertTrue(settings.data_dir.exists())
+            self.assertTrue(settings.logs_dir.exists())
         self.assertEqual(settings.data_dir, settings.base_dir / "data")
         self.assertEqual(settings.logs_dir, settings.base_dir / "logs")
 
