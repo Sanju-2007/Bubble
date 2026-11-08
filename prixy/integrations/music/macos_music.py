@@ -207,9 +207,18 @@ class MacOSAppleMusicAdapter(MusicAdapter):
         if res == "ok":
             return True
 
-        # Fallback: simple system play
-        await self.play()
-        return True
+        # Fallback: open Apple Music search URL for streaming catalog and play
+        import urllib.parse
+        encoded = urllib.parse.quote(query)
+        try:
+            proc = await asyncio.create_subprocess_exec("open", f"music://music.apple.com/search?term={encoded}")
+            await proc.wait()
+            await asyncio.sleep(0.5)
+            await self.play()
+            return True
+        except Exception:
+            await self.play()
+            return True
 
     async def like_current_track(self) -> bool:
         """Mark the currently playing track as Loved in Apple Music."""
