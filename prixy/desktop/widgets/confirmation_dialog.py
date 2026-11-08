@@ -79,7 +79,9 @@ class ConfirmationDialog(QDialog):
         self._event_bus = get_event_bus()
 
         # ── Window chrome ──────────────────────────────────────────────────
-        self.setWindowTitle("Prixy — Action Required")
+        sending_message = action_id == "send_whatsapp_message"
+        action_label = "WhatsApp Message" if sending_message else "WhatsApp Call"
+        self.setWindowTitle(f"Prixy — Confirm {action_label}")
         self.setModal(True)
         self.setMinimumWidth(380)
         self.setStyleSheet(
@@ -102,7 +104,7 @@ class ConfirmationDialog(QDialog):
         root.setSpacing(14)
 
         # WhatsApp icon header
-        icon_label = QLabel("📲  WhatsApp Call")
+        icon_label = QLabel(f"📲  {action_label}")
         icon_label.setStyleSheet(
             "font-size: 18px; font-weight: 700; color: #25D366;"
         )
@@ -115,7 +117,7 @@ class ConfirmationDialog(QDialog):
         root.addWidget(desc_label)
 
         # Contact pill
-        contact_pill = QLabel(f"👤  {contact_name}")
+        contact_pill = QLabel(f"👤  {contact_name}" if contact_name else "WhatsApp recipient")
         contact_pill.setStyleSheet(
             f"""
             background-color: {BG_CARD};
@@ -159,7 +161,7 @@ class ConfirmationDialog(QDialog):
         )
         self._cancel_btn.clicked.connect(self._on_cancel)
 
-        self._confirm_btn = QPushButton("✓  Call Now")
+        self._confirm_btn = QPushButton("✓  Send Now" if sending_message else "✓  Call Now")
         self._confirm_btn.setObjectName("PrimaryButton")
         self._confirm_btn.setMinimumHeight(40)
         self._confirm_btn.setStyleSheet(

@@ -9,12 +9,12 @@
 
 Prixy is not a basic chatbot or a toy voice script. It is an extensible, privacy-conscious personal AI assistant designed with a production-grade layered architecture:
 
-- **🎙️ Advanced Voice Pipeline**: Local "Hey Prixy" wake-word detection, real-time Voice Activity Detection (VAD), Whisper STT with mock/local fallback, and natural interruptible speech synthesis.
+- **🎙️ Voice Pipeline**: Microphone capture, speech detection, cloud transcription when configured, and interruptible macOS speech output. A failed transcription is ignored; Prixy never substitutes a guessed command. Ambient wake detection is experimental; use the hotkey or orb for predictable activation.
 - **🧠 Intelligent AI Brain**: OpenAI reasoning (`gpt-4o` / `gpt-4o-mini`) with multi-step tool execution, exponential backoff retry on transient errors, and strict input validation.
 - **🛡️ Multi-Level Risk Security**: Every tool is classified by risk level (**Low / Medium / High**). Sensitive actions (such as WhatsApp calls) are intercepted and require mandatory user confirmation.
 - **🎵 Native Apple Music Integration**: Full playback control, song, album, artist, and playlist search, volume adjustments, and live track metadata inspection via macOS AppleScript automation.
-- **📲 Safe WhatsApp Calling**: Two-step contact-bound confirmation with a 30-second countdown timer, fuzzy contact disambiguation, and safety verification before any call initiates.
-- **💾 Privacy-First Local Memory**: Persistent preferences, user facts, and task history stored in local SQLite (`data/memory.db`). No personal notes or transcripts ever leave your device without consent.
+- **📲 WhatsApp Actions**: Contact lookup, chat launch, messaging, and calling through WhatsApp Desktop automation. Outgoing calls and messages require confirmation by default.
+- **💾 Local Memory**: Preferences and task history are stored in SQLite (`data/memory.db`). When cloud speech recognition is configured, audio for the active voice turn is sent to that configured provider for transcription.
 - **✨ Dark Acrylic Desktop UI**: Built with PySide6, featuring a translucent floating glass window, animated hardware-accelerated glowing voice orb, chat history, music widget, and macOS System Tray integration.
 
 ---
@@ -90,7 +90,7 @@ Open `.env` and paste your OpenAI API key:
 OPENAI_API_KEY=sk-proj-your-key-here
 ```
 
-*(Alternatively, you can launch Prixy and enter your key in the visual **Settings** dialog — Prixy will securely store it in your encrypted **macOS Keychain** using `keyring`!)*
+Prixy needs a working API key and network connection for speech transcription and AI tool routing. You can also enter the key in the visual **Settings** dialog, which stores it in macOS Keychain when available.
 
 ### 4. Running the Tests
 
@@ -112,7 +112,7 @@ Launch Prixy's floating acrylic desktop interface:
 python -m prixy
 ```
 
-- **Wake with Voice**: Simply say **"Hey Prixy"** anytime!
+- **Wake with Voice**: Ambient wake detection is experimental; the global hotkey and orb are the reliable ways to start listening.
 - **Wake with Keyboard**: Press **`⌘ + Shift + Space`** globally from any app.
 - **Wake with Mouse**: Click directly on the pulsing glowing orb.
 - **Text Mode**: You can also type commands into the bottom input bar.
@@ -149,17 +149,19 @@ Try saying or typing:
 
 ---
 
-## 📲 Safe WhatsApp Calling
+## 📲 WhatsApp Setup and Safety
 
-Prixy strictly protects you against accidental or unauthorized calls:
+Add your real contacts to `data/contacts.json`; it starts empty to avoid shipping sample phone numbers. Say *"Call [contact]"* or *"Send [contact] a WhatsApp message saying [text]"*. Prixy asks for confirmation and shows the recipient and message in the desktop dialog. Confirm by clicking the matching button or saying yes; cancel or let the timer expire to stop.
 
-1. You say: *"Call Rahul"*
-2. Prixy analyzes your contacts (`data/contacts.json`).
-3. If multiple Rahuls exist (e.g. Rahul Sharma vs Rahul Verma), Prixy asks for clarification.
-4. Prixy pops up a **30-Second Confirmation Dialog**:  
-   > *"I found Rahul Sharma (+14155552671). Should I initiate this call on WhatsApp?"*
-5. Only when you click **"Call Now"** (or say *"Yes"*) will WhatsApp open and initiate the call.
-6. If you click **"Cancel"** or the timer expires, the call is completely aborted.
+WhatsApp Desktop has no public API for initiating calls. Calling and sending rely on URL schemes and macOS Accessibility automation, so app updates or missing permissions can prevent an action. Prixy reports failure if it cannot verify that the call control was activated. Check the recipient and exact message before approving.
+
+Example contact entry (replace with your own details):
+
+```json
+[
+  {"name": "Your contact", "phone_number": "+<country code><number>", "label": "Mobile"}
+]
+```
 
 ---
 
@@ -168,7 +170,7 @@ Prixy strictly protects you against accidental or unauthorized calls:
 - **No Plaintext Secrets**: API keys are saved directly into macOS Keychain via `keyring`.
 - **Privacy Redaction Filter**: Sensitive tokens (`sk-...`) are automatically stripped from log files.
 - **Zero Arbitrary Shell Execution**: The AI Brain cannot execute arbitrary bash or shell commands. It can only request strictly typed, predefined tools registered in the `ActionRegistry`.
-- **Local Storage**: Memory, preferences, and contacts stay 100% on your device in SQLite.
+- **Local Storage**: Memory and preferences stay in SQLite; the WhatsApp contact list stays in local JSON.
 
 ---
 

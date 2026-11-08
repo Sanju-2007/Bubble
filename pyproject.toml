@@ -20,6 +20,7 @@ dependencies = [
     "keyring>=24.3.0",
     "pynput>=1.7.6",
     "PySide6>=6.6.0",
+    "qasync>=0.27.1",
 ]
 
 [project.optional-dependencies]

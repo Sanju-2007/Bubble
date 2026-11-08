@@ -45,7 +45,7 @@ except ImportError:  # pragma: no cover
         pass
 
 
-from prixy.config.settings import get_settings
+from prixy.config.settings import SERVICE_NAME, get_settings
 from prixy.core.logging import get_logger
 from prixy.desktop.styles.theme import (
     ACCENT_CYAN,
@@ -207,7 +207,7 @@ class SettingsPanel(QDialog):  # type: ignore
         self._voice_combo = QComboBox()
         self._voice_combo.addItems(["alloy", "echo", "fable", "onyx", "nova", "shimmer"])
 
-        self._wake_word_check = QCheckBox("Enable \"Hey Prixy\" wake word")
+        self._wake_word_check = QCheckBox("Enable experimental ambient wake trigger")
         self._wake_word_check.setStyleSheet(
             f"color: {TEXT_PRIMARY}; font-size: 13px; padding: 2px 0;"
         )
@@ -318,7 +318,11 @@ class SettingsPanel(QDialog):  # type: ignore
         # API Key — try keyring first, fall back to env/settings
         try:
             import keyring
-            api_key = keyring.get_password("prixy", "openai_api_key") or ""
+            api_key = (
+                keyring.get_password(SERVICE_NAME, "openai_api_key")
+                or keyring.get_password("prixy", "openai_api_key")
+                or ""
+            )
         except Exception:
             api_key = self._settings.openai_api_key or ""
         self._api_key_input.setText(api_key)
@@ -349,18 +353,45 @@ class SettingsPanel(QDialog):  # type: ignore
         """Persist settings and close."""
         api_key = self._api_key_input.text().strip()
         if api_key:
-            try:
-                import keyring
-                keyring.set_password("prixy", "openai_api_key", api_key)
-                logger.info("OpenAI API key saved to keyring.")
-            except Exception as exc:
-                logger.warning(f"Keyring unavailable, key not persisted: {exc}")
+            self._settings.openai_api_key = api_key
+            if not self._settings.set_secure_key("openai_api_key", api_key):
+                logger.warning("Keychain unavailable; AI provider key is not securely persisted.")
 
         # Update in-memory settings (takes effect until next restart for other values)
         base_url = self._base_url_input.text().strip()
         self._settings.openai_base_url = base_url if base_url else None
         self._settings.openai_model_chat = self._model_combo.currentText()
         self._settings.voice_name = self._voice_combo.currentText()
+        if self._settings.openai_base_url and "groq.com" in self._settings.openai_base_url.lower() and self._settings.stt_model == "whisper-1":
+            self._settings.stt_model = "whisper-large-v3-turbo"
+
+        # Persist non-secret preferences while preserving unrelated .env entries.
+        env_file = self._settings.base_dir / ".env"
+        updates = {
+            "OPENAI_BASE_URL": self._settings.openai_base_url or "",
+            "OPENAI_MODEL_CHAT": self._settings.openai_model_chat,
+            "PRIXY_VOICE": self._settings.voice_name,
+            "PRIXY_STT_MODEL": self._settings.stt_model,
+        }
+        try:
+            lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
+            written: set[str] = set()
+            output: list[str] = []
+            for line in lines:
+                key = line.split("=", 1)[0].strip() if "=" in line and not line.lstrip().startswith("#") else ""
+                if key in updates:
+                    output.append(f"{key}={updates[key]}")
+                    written.add(key)
+                else:
+                    output.append(line)
+            output.extend(f"{key}={value}" for key, value in updates.items() if key not in written)
+            env_file.write_text("\n".join(output) + "\n", encoding="utf-8")
+        except OSError as exc:
+            logger.warning(f"Could not persist settings to {env_file}: {exc}")
+
+        app_core = getattr(self.parent(), "_app_core", None)
+        if app_core:
+            app_core.reload_ai_clients()
 
         logger.info(
             f"Settings saved — provider={self._provider_combo.currentText()}, "

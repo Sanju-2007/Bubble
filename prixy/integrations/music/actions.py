@@ -47,7 +47,8 @@ class PlayMusicAction(BaseAction):
         try:
             if not query:
                 # Resume playback
-                await self.adapter.play()
+                if not await self.adapter.play():
+                    return ActionResult.fail(error="Apple Music could not resume playback.", message="I couldn't start Apple Music playback.")
                 track = await self.adapter.get_current_track()
                 return ActionResult.ok(
                     data=track.to_dict() if track else {},
@@ -56,15 +57,18 @@ class PlayMusicAction(BaseAction):
 
             if category == "playlist":
                 success = await self.adapter.play_playlist(query)
-                msg = f"Playing playlist '{query}' on Apple Music." if success else f"Could not find playlist '{query}'."
-                return ActionResult.ok(data={"playlist": query}, message=msg)
+                if not success:
+                    return ActionResult.fail(error=f"Could not find or play playlist '{query}'.")
+                return ActionResult.ok(data={"playlist": query}, message=f"Playing playlist '{query}' on Apple Music.")
 
             if category == "artist":
-                await self.adapter.play_artist(query)
+                if not await self.adapter.play_artist(query):
+                    return ActionResult.fail(error=f"Could not play music by '{query}'.")
                 return ActionResult.ok(data={"artist": query}, message=f"Playing music by {query} on Apple Music.")
 
             # Default query search
-            await self.adapter.play_track(query)
+            if not await self.adapter.play_track(query):
+                return ActionResult.fail(error=f"Could not find or play '{query}' in Apple Music.")
             track = await self.adapter.get_current_track()
             return ActionResult.ok(
                 data=track.to_dict() if track else {"query": query},
@@ -110,25 +114,31 @@ class MusicControlAction(BaseAction):
 
         try:
             if cmd in ("pause", "stop"):
-                await self.adapter.pause()
+                if not await self.adapter.pause():
+                    return ActionResult.fail(error="Apple Music could not pause playback.")
                 return ActionResult.ok(message="Music paused.")
             elif cmd in ("resume", "play"):
-                await self.adapter.play()
+                if not await self.adapter.play():
+                    return ActionResult.fail(error="Apple Music could not resume playback.")
                 return ActionResult.ok(message="Music resumed.")
             elif cmd == "toggle":
-                await self.adapter.toggle_play_pause()
+                if not await self.adapter.toggle_play_pause():
+                    return ActionResult.fail(error="Apple Music could not toggle playback.")
                 return ActionResult.ok(message="Playback toggled.")
             elif cmd in ("next", "skip"):
-                await self.adapter.next_track()
+                if not await self.adapter.next_track():
+                    return ActionResult.fail(error="Apple Music could not skip to the next track.")
                 track = await self.adapter.get_current_track()
                 return ActionResult.ok(data=track.to_dict() if track else {}, message="Skipped to next track.")
             elif cmd in ("previous", "prev", "back"):
-                await self.adapter.previous_track()
+                if not await self.adapter.previous_track():
+                    return ActionResult.fail(error="Apple Music could not return to the previous track.")
                 track = await self.adapter.get_current_track()
                 return ActionResult.ok(data=track.to_dict() if track else {}, message="Returned to previous track.")
             elif cmd == "set_volume":
                 vol = params.get("volume", 50)
-                await self.adapter.set_volume(vol)
+                if not await self.adapter.set_volume(vol):
+                    return ActionResult.fail(error="Apple Music could not change the volume.")
                 return ActionResult.ok(data={"volume": vol}, message=f"Apple Music volume set to {vol}%.")
 
             return ActionResult.fail(error=f"Unsupported music command: '{cmd}'")

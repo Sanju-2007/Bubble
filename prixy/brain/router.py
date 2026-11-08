@@ -7,13 +7,15 @@ and the safety confirmation state machine.
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass, field
 from typing import Any, Optional
 
 from prixy.actions.base import ActionContext, ActionResult
 from prixy.actions.registry import ActionRegistry, get_action_registry
 from prixy.brain.context import DialogueContext
-from prixy.brain.llm_client import BaseLLMClient, MockLLMClient, OpenAILLMClient
+from prixy.brain.fast_router import FastIntentRouter, FastMatch
+from prixy.brain.llm_client import BaseLLMClient, OpenAILLMClient
 from prixy.config.settings import get_settings
 from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
 from prixy.core.logging import get_logger
@@ -33,6 +35,7 @@ class PendingConfirmation:
     params: dict[str, Any]
     tool_call_id: str
     prompt: str
+    created_at: float = field(default_factory=time.monotonic)
 
 
 class BrainCoordinator:
@@ -59,10 +62,11 @@ class BrainCoordinator:
                 api_key=settings.openai_api_key, model=settings.openai_model_chat
             )
         else:
-            logger.warning("No OpenAI API key found for Brain. Defaulting to MockLLMClient.")
-            self.llm_client = MockLLMClient()
+            logger.warning("No OpenAI API key found. Assistant reasoning is unavailable until configured.")
+            self.llm_client = OpenAILLMClient(model=settings.openai_model_chat)
 
         self._pending_confirmation: Optional[PendingConfirmation] = None
+        self.fast_router = FastIntentRouter(self.action_registry)
 
         # Subscribe to speech transcribed events from VoicePipeline
         self.event_bus.subscribe(EventType.SPEECH_TRANSCRIBED, self._handle_speech_transcribed)
@@ -80,9 +84,22 @@ class BrainCoordinator:
 
         # 1. Check if we are waiting for user confirmation on a sensitive action
         if self._pending_confirmation:
+            timeout = get_settings().whatsapp_confirmation_timeout_seconds
+            if time.monotonic() - self._pending_confirmation.created_at > timeout:
+                self._pending_confirmation = None
+                expired = "That confirmation expired. Please ask me again if you still want me to proceed."
+                await self._respond_to_user(expired)
+                return expired
             return await self._handle_pending_confirmation(query_clean)
 
-        # 2. Append user utterance to conversation context
+        # 2. Check for deterministic fast-path intents (music, whatsapp, system status)
+        fast_match = self.fast_router.match(query_clean)
+        if fast_match is not None:
+            fast_res = await self._handle_fast_match(query_clean, fast_match)
+            if fast_res is not None:
+                return fast_res
+
+        # 3. Append user utterance to conversation context
         self.context.add_user_message(query_clean)
         self.event_bus.publish(
             Event(
@@ -95,15 +112,46 @@ class BrainCoordinator:
         # 3. Reasoning & Tool Loop
         return await self._run_reasoning_loop()
 
+    async def _handle_fast_match(self, query: str, match: FastMatch) -> Optional[str]:
+        """Execute a matched fast-path intent directly without LLM latency."""
+        action_ctx = ActionContext()
+        result = await self.fast_router.execute_fast_intent(match, action_ctx)
+
+        # If confirmation is required (e.g. initiate_whatsapp_call)
+        if result.requires_confirmation:
+            prompt = result.confirmation_prompt or f"Should I proceed with {match.action_name}?"
+            call_id = f"fast_call_{int(time.monotonic())}"
+            self.context.add_user_message(query)
+            self._pending_confirmation = PendingConfirmation(
+                action_name=match.action_name,
+                params=(
+                    result.data.get("params", match.params)
+                    if isinstance(result.data, dict)
+                    else match.params
+                ),
+                tool_call_id=call_id,
+                prompt=prompt,
+            )
+            await self._respond_to_user(prompt)
+            return prompt
+
+        # Fast execution completed
+        response_text = result.message or ("Done." if result.success else f"Error: {result.error}")
+        self.context.add_user_message(query)
+        self.context.add_assistant_message(response_text)
+        await self._respond_to_user(response_text)
+        return response_text
+
     async def _handle_pending_confirmation(self, user_response: str) -> str:
         """Evaluate user response against pending high-risk action confirmation."""
         pending = self._pending_confirmation
         assert pending is not None
 
         normalized = user_response.lower().strip().strip(".!?,")
+        first_word = normalized.split(maxsplit=1)[0].strip(".!?,") if normalized else ""
         logger.info(f"Evaluating confirmation response: '{normalized}' for action '{pending.action_name}'")
 
-        if any(aff in normalized for aff in AFFIRMATIVE_RESPONSES):
+        if normalized in AFFIRMATIVE_RESPONSES or first_word in {"yes", "yeah", "yep", "sure", "okay", "ok", "confirm"} or normalized.startswith(("go ahead", "do it")):
             # User confirmed! Execute action with confirmed_by_user=True
             self._pending_confirmation = None
             self.event_bus.publish(
@@ -124,7 +172,7 @@ class BrainCoordinator:
             # Re-query LLM so it acknowledges the confirmed action naturally
             return await self._run_reasoning_loop()
 
-        elif any(neg in normalized for neg in NEGATIVE_RESPONSES):
+        elif normalized in NEGATIVE_RESPONSES or first_word in {"no", "nope", "cancel", "stop", "abort"} or normalized.startswith(("never mind", "nevermind")):
             # User declined or cancelled
             self._pending_confirmation = None
             self.event_bus.publish(
@@ -158,7 +206,7 @@ class BrainCoordinator:
                 response = await self.llm_client.generate_response(messages, tools=tools)
             except Exception as e:
                 logger.error(f"Error communicating with LLM provider: {e}")
-                err_msg = "I'm having trouble connecting right now. Please check your network or API key."
+                err_msg = "I can't process that yet. Please check that Prixy has a valid AI API key and network connection in Settings."
                 await self._respond_to_user(err_msg)
                 return err_msg
 
@@ -183,7 +231,14 @@ class BrainCoordinator:
                     except Exception:
                         args = {}
 
-                    logger.info(f"Executing tool call: '{fn_name}' with args {args}")
+                    if fn_name == "send_whatsapp_message":
+                        logger.info(
+                            "Executing WhatsApp message action for recipient %r (%d characters).",
+                            args.get("contact_name", ""),
+                            len(args.get("message", "")) if isinstance(args.get("message"), str) else 0,
+                        )
+                    else:
+                        logger.info(f"Executing tool call: '{fn_name}' with args {args}")
                     result = await self.action_registry.execute(fn_name, args, ActionContext())
 
                     # If confirmation is required, intercept execution and wait for user reply
@@ -191,7 +246,11 @@ class BrainCoordinator:
                         prompt = result.confirmation_prompt or f"Should I proceed with {fn_name}?"
                         self._pending_confirmation = PendingConfirmation(
                             action_name=fn_name,
-                            params=args,
+                            params=(
+                                result.data.get("params", args)
+                                if isinstance(result.data, dict)
+                                else args
+                            ),
                             tool_call_id=call_id,
                             prompt=prompt,
                         )

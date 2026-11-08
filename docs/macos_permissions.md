@@ -6,7 +6,7 @@ Prixy integrates deeply with macOS system features to deliver a hands-free perso
 
 ## 1. Microphone Access 🎙️
 
-Prixy needs microphone access to listen for the **"Hey Prixy"** wake word and capture your voice commands.
+Prixy needs microphone access for voice commands. Its ambient sound-activity wake trigger is experimental and does not reliably verify the spoken phrase; use the global hotkey or click the orb for predictable activation.
 
 ### How to Grant Permission:
 1. When you first launch Prixy, macOS will show a system dialog:  
@@ -30,7 +30,7 @@ macOS requires **Accessibility** permission to register global hotkeys.
 3. Select your terminal application (**Terminal.app**, **iTerm.app**, or **VS Code**) or `/usr/local/bin/python3`.
 4. Toggle the switch to **ON**.
 
-> **Note:** If Accessibility is not enabled, Prixy will still work 100% normally! You can wake Prixy by saying *"Hey Prixy"* or by clicking the floating glowing orb directly.
+> **Note:** If Accessibility is not enabled, you can still click the floating orb. The ambient wake trigger is experimental.
 
 ---
 
@@ -56,19 +56,14 @@ Prixy looks up contacts in `data/contacts.json`. You can edit this file to add y
 ```json
 [
   {
-    "name": "Rahul Sharma",
-    "phone_number": "+14155552671",
-    "contact_id": "c_1",
-    "label": "Mobile"
-  },
-  {
-    "name": "Mom",
-    "phone_number": "+14155550199",
-    "contact_id": "c_2",
+    "name": "Your contact's name",
+    "phone_number": "+<country code><number>",
     "label": "Mobile"
   }
 ]
 ```
+
+The file starts empty. Prixy does not import contacts automatically from Apple Contacts.
 
 ### Safety Features:
 - **Mandatory Confirmation**: Prixy will **never** dial a call without explicit confirmation. If you say *"Call Rahul"*, Prixy will ask *"Should I call Rahul Sharma on WhatsApp?"* and present a 30-second confirmation dialog.

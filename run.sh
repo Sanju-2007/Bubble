@@ -6,6 +6,14 @@
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 
+# Compile native macOS speech transcription helper if missing
+NATIVE_STT="$DIR/prixy/voice/native/transcribe"
+if [ ! -f "$NATIVE_STT" ] && command -v swiftc >/dev/null 2>&1; then
+    mkdir -p /tmp/clang-cache
+    swiftc -module-cache-path /tmp/clang-cache -O -parse-as-library "$DIR/prixy/voice/native/transcribe.swift" -o "$NATIVE_STT" >/dev/null 2>&1
+    chmod +x "$NATIVE_STT" >/dev/null 2>&1
+fi
+
 if [ -f "$DIR/.venv/bin/python" ]; then
     exec "$DIR/.venv/bin/python" -m prixy "$@"
 elif [ -f "$DIR/.venv/bin/python3" ]; then

@@ -63,7 +63,7 @@ class Settings:
     tts_model: str = "tts-1"
     stt_model: str = "whisper-1"
     local_voice_fallback: bool = True
-    wake_word_enabled: bool = True
+    wake_word_enabled: bool = False
     wake_word_model: str = "hey_prixy"
     wake_word_threshold: float = 0.5
 
@@ -81,7 +81,9 @@ class Settings:
     user_name: str = "Sanju"
     user_details: str = ""
     siri_mode: bool = True
-    auto_approve_actions: bool = True
+    # Outbound actions start behind a confirmation gate. Users may opt into
+    # hands-free approvals after verifying their own setup.
+    auto_approve_actions: bool = False
 
     def __post_init__(self) -> None:
         """Load values from environment and .env file, and create required directories."""
@@ -137,7 +139,10 @@ class Settings:
         self.openai_base_url = os.environ.get("OPENAI_BASE_URL", file_env.get("OPENAI_BASE_URL"))
         if not self.openai_api_key and HAS_KEYRING:
             try:
-                self.openai_api_key = keyring.get_password(SERVICE_NAME, "openai_api_key")
+                self.openai_api_key = (
+                    keyring.get_password(SERVICE_NAME, "openai_api_key")
+                    or keyring.get_password("prixy", "openai_api_key")
+                )
             except Exception:
                 pass
 

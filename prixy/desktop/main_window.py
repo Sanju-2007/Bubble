@@ -36,6 +36,7 @@ try:
     from PySide6.QtGui import QFont, QMouseEvent
     from PySide6.QtWidgets import (
         QApplication,
+        QDialog,
         QFrame,
         QHBoxLayout,
         QLabel,
@@ -136,11 +137,10 @@ class _EventRelay(QWidget if HAS_PYSIDE else object):  # type: ignore
 
     def on_confirmation_required(self, event: Event) -> None:
         if HAS_PYSIDE:
-            action_id: str = event.payload.get("action_id", "")
-            contact: str = event.payload.get("contact_name", event.payload.get("contact", ""))
-            description: str = event.payload.get(
-                "description", f"Confirm action: {action_id}"
-            )
+            action_id: str = event.payload.get("action", event.payload.get("action_id", ""))
+            params = event.payload.get("params", {})
+            contact: str = params.get("contact_name", event.payload.get("contact_name", ""))
+            description: str = event.payload.get("prompt", event.payload.get("description", f"Confirm action: {action_id}"))
             self.confirmation_required.emit(action_id, contact, description)
 
     def on_notification(self, event: Event) -> None:
@@ -217,6 +217,8 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
 
         self._app_core = app_core
         self._drag_pos: Optional[QPoint] = None
+        self._confirmation_dialog = None
+        self._confirmation_closed_by_brain = False
 
         # ── Window flags ───────────────────────────────────────────────────
         self.setWindowTitle("Prixy")
@@ -243,6 +245,8 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
         bus.subscribe(EventType.SPEECH_TRANSCRIBED, self._relay.on_transcription)
         bus.subscribe(EventType.LLM_RESPONSE_READY, self._relay.on_response_ready)
         bus.subscribe(EventType.ACTION_CONFIRMATION_REQUIRED, self._relay.on_confirmation_required)
+        bus.subscribe(EventType.ACTION_CONFIRMED, self._close_confirmation_from_voice)
+        bus.subscribe(EventType.ACTION_CANCELLED, self._close_confirmation_from_voice)
         bus.subscribe(EventType.SYSTEM_NOTIFICATION, self._relay.on_notification)
 
         logger.info("PrixyMainWindow initialised")
@@ -475,7 +479,27 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
             description=description,
             parent=self,
         )
-        dialog.exec()
+        self._confirmation_dialog = dialog
+        self._confirmation_closed_by_brain = False
+        approved = dialog.exec() == QDialog.DialogCode.Accepted
+        self._confirmation_dialog = None
+        if self._app_core and not self._confirmation_closed_by_brain:
+            answer = "yes" if approved else "no"
+            try:
+                loop = asyncio.get_event_loop()
+                loop.call_soon_threadsafe(asyncio.ensure_future, self._process_text(answer))
+            except Exception as exc:
+                logger.warning(f"Could not submit confirmation response: {exc}")
+
+    def _close_confirmation_from_voice(self, event: Event) -> None:
+        """Close the modal when the user confirms or cancels by voice."""
+        if event.source != "brain" or self._confirmation_dialog is None:
+            return
+        self._confirmation_closed_by_brain = True
+        if event.event_type == EventType.ACTION_CONFIRMED:
+            self._confirmation_dialog.accept()
+        else:
+            self._confirmation_dialog.reject()
 
     @Slot(str)
     def _show_notification(self, message: str) -> None:

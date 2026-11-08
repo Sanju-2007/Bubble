@@ -43,13 +43,9 @@ class ContactBookManager:
             except Exception as e:
                 logger.error(f"Failed to load contacts file ({e}). Starting with default list.")
 
-        # Default sample contacts for first-time onboarding
-        self._contacts = [
-            Contact(name="Rahul Sharma", phone_number="+14155552671", contact_id="c_1"),
-            Contact(name="Rahul Verma", phone_number="+14155558923", contact_id="c_2"),
-            Contact(name="Mom", phone_number="+14155550199", contact_id="c_3"),
-            Contact(name="Alice Smith", phone_number="+14155554321", contact_id="c_4"),
-        ]
+        # Never ship placeholder identities or phone numbers: those can route
+        # real messages and calls to unrelated people.
+        self._contacts = []
         self._save()
 
     def _save(self) -> None:

@@ -3,7 +3,7 @@
 import unittest
 
 from prixy.voice.audio_io import pcm_to_wav_bytes
-from prixy.voice.stt import MockSTT, STTManager
+from prixy.voice.stt import MacOSSpeech_STT, MockSTT, STTManager
 
 
 class TestSTT(unittest.IsolatedAsyncioTestCase):
@@ -34,6 +34,25 @@ class TestSTT(unittest.IsolatedAsyncioTestCase):
 
         transcript = await manager.transcribe(b"fake_wav")
         self.assertEqual(transcript, "What is quantum computing?")
+
+    async def test_macos_speech_stt_is_available(self) -> None:
+        engine = MacOSSpeech_STT()
+        # On this macOS environment, the compiled binary is available
+        self.assertTrue(engine.is_available())
+
+    async def test_stt_manager_local_fallback(self) -> None:
+        # Failing primary engine with working local engine
+        class FailingEngine:
+            async def transcribe(self, audio_wav_bytes: bytes, language=None) -> str:
+                raise ConnectionError("Cloud STT timeout")
+
+        manager = STTManager(engine=FailingEngine())
+        # Replace local engine with a known mock to verify fallback path
+        mock_local = MockSTT("Local fallback transcript")
+        manager._local_engine = mock_local
+
+        transcript = await manager.transcribe(b"dummy")
+        self.assertEqual(transcript, "Local fallback transcript")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLevel
-from prixy.config.settings import get_settings
 from prixy.core.event_bus import Event, EventType, get_event_bus
 from prixy.core.logging import get_logger
 
@@ -70,32 +69,8 @@ class ActionRegistry:
             )
         )
 
-        # 2. Check if confirmation is required and not yet granted
-        settings = get_settings()
-        should_enforce = (
-            self.enforce_confirmation
-            if self.enforce_confirmation is not None
-            else not settings.auto_approve_actions
-        )
-        needs_confirm = (action.requires_confirmation or action.risk_level == RiskLevel.HIGH) and should_enforce
-        if needs_confirm and not ctx.confirmed_by_user:
-            prompt = f"Prixy requires your confirmation to execute '{action_name}'."
-            logger.warning(f"Action '{action_name}' intercepted: confirmation required.")
-
-            self._event_bus.publish(
-                Event(
-                    event_type=EventType.ACTION_CONFIRMATION_REQUIRED,
-                    payload={"action": action_name, "params": params, "prompt": prompt},
-                )
-            )
-
-            return ActionResult.needs_confirmation(
-                prompt=prompt,
-                data={"action": action_name, "params": params},
-                metadata={"risk_level": action.risk_level.value},
-            )
-
-        # 3. Parameter Validation
+        # 2. Validate before confirmation so the approval prompt can show the
+        # exact action details and malformed calls never reach a user prompt.
         try:
             validated_params = action.validate_inputs(params)
         except Exception as ve:
@@ -108,6 +83,35 @@ class ActionRegistry:
                 )
             )
             return ActionResult.fail(error=str(ve), message=error_msg)
+
+        # 3. Check if confirmation is required and not yet granted
+        # Outbound actions always require explicit approval. The legacy global
+        # auto-approve preference must not bypass a safety gate.
+        should_enforce = self.enforce_confirmation if self.enforce_confirmation is not None else True
+        needs_confirm = (action.requires_confirmation or action.risk_level == RiskLevel.HIGH) and should_enforce
+        if needs_confirm and not ctx.confirmed_by_user:
+            try:
+                prepared = await action.prepare_confirmation(validated_params)
+            except Exception as exc:
+                return ActionResult.fail(error=f"Could not prepare confirmation for '{action_name}': {exc}")
+            if not prepared.requires_confirmation:
+                return prepared
+            prompt = prepared.confirmation_prompt or action.confirmation_prompt(validated_params)
+            bound_params = prepared.data if isinstance(prepared.data, dict) else validated_params
+            logger.warning(f"Action '{action_name}' intercepted: confirmation required.")
+
+            self._event_bus.publish(
+                Event(
+                    event_type=EventType.ACTION_CONFIRMATION_REQUIRED,
+                payload={"action": action_name, "params": bound_params, "prompt": prompt},
+                )
+            )
+
+            return ActionResult.needs_confirmation(
+                prompt=prompt,
+                data={"action": action_name, "params": bound_params},
+                metadata={"risk_level": action.risk_level.value},
+            )
 
         # 4. Controlled Execution
         try:

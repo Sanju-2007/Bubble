@@ -1,6 +1,7 @@
-"""Local wake-word detection engine for Prixy ("Hey Prixy").
+"""Experimental local sound-activity trigger for Prixy.
 
-Operates 100% locally on Apple Silicon without transmitting ambient audio over the network.
+This lightweight cadence heuristic does not recognize or verify a specific phrase.
+Use the global hotkey or desktop orb for reliable activation.
 """
 
 from __future__ import annotations
@@ -34,10 +35,10 @@ class WakeWordEngine(ABC):
 
 
 class LocalSpectralWakeEngine(WakeWordEngine):
-    """Zero-dependency local wake-word detector using spectral energy cadence.
+    """Experimental zero-dependency trigger based on spectral energy cadence.
 
     Analyzes multi-syllabic cadence ("Hey" [high/brief] + "Prix" [sharp burst] + "y" [taper])
-    matching the phonetic signature of 'Hey Prixy'.
+    It can be triggered by ordinary speech and must not be treated as phrase recognition.
     Ultra-low CPU (< 0.5% on M2) with zero cloud network traffic.
     """
 
@@ -130,7 +131,7 @@ class WakeWordManager:
         """Start wake-word processing."""
         self._is_active = True
         self.engine.reset()
-        logger.info("WakeWordManager active and listening for 'Hey Prixy'...")
+        logger.info("Experimental ambient sound-activity trigger is active.")
 
     def stop(self) -> None:
         """Pause wake-word processing."""
@@ -145,7 +146,7 @@ class WakeWordManager:
 
         detected = self.engine.process_chunk(chunk)
         if detected:
-            logger.info("Wake word 'Hey Prixy' triggered! Broadcasting event.")
+            logger.info("Ambient sound-activity trigger fired; starting a voice turn.")
             self.event_bus.publish(
                 Event(
                     event_type=EventType.WAKE_WORD_DETECTED,

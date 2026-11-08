@@ -62,4 +62,5 @@ htmlcov/
 logs/*.log
 data/*.db
 data/cache/
+prixy/voice/native/transcribe
 

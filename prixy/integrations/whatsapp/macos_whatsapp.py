@@ -57,7 +57,13 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await proc.communicate()
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=8.0)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.communicate()
+                logger.warning("WhatsApp AppleScript timed out after 8 seconds.")
+                return ""
             if proc.returncode != 0:
                 logger.warning(f"AppleScript WhatsApp warning: {stderr.decode('utf-8').strip()}")
                 return ""
@@ -79,17 +85,25 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
             logger.info(f"[MOCK] WhatsApp call successfully initiated to {contact.name}.")
             return True
 
-        # Clean phone number (keep only digits and leading +)
-        phone = re.sub(r"[^\d+]", "", contact.phone_number or "")
-        if phone:
-            # 1. Open WhatsApp to the contact's chat using URL scheme
-            url = f"whatsapp://send?phone={phone}"
-            try:
-                proc = await asyncio.create_subprocess_exec("open", url)
-                await proc.wait()
-                await asyncio.sleep(1.0)  # Allow UI to open and render chat
-            except Exception as e:
-                logger.error(f"Failed to launch WhatsApp URL scheme: {e}")
+        phone = re.sub(r"\D", "", contact.phone_number or "")
+        if not 7 <= len(phone) <= 15:
+            self._current_call_status = CallStatus.FAILED
+            logger.warning("Cannot place WhatsApp call: contact has no valid phone number.")
+            return False
+
+        # Open only the resolved contact's chat before attempting the call.
+        url = f"whatsapp://send?phone={phone}"
+        try:
+            proc = await asyncio.create_subprocess_exec("open", url)
+            await asyncio.wait_for(proc.wait(), timeout=8.0)
+            if proc.returncode != 0:
+                self._current_call_status = CallStatus.FAILED
+                return False
+            await asyncio.sleep(1.0)  # Allow UI to open and render chat
+        except Exception as e:
+            logger.error(f"Failed to launch WhatsApp URL scheme: {e}")
+            self._current_call_status = CallStatus.FAILED
+            return False
 
         # 2. Trigger voice call button via macOS Accessibility UI automation
         applescript = """
@@ -119,17 +133,17 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
             self._current_call_status = CallStatus.IN_CALL
             logger.info("WhatsApp voice call initiated via UI automation.")
             return True
-        else:
-            logger.warning("Could not automatically click WhatsApp call button. Chat opened.")
-            return True
+        logger.warning("Could not verify that WhatsApp started the voice call.")
+        self._current_call_status = CallStatus.FAILED
+        return False
 
     async def end_call(self) -> bool:
         """Terminate the active voice call."""
         logger.info("Terminating WhatsApp voice call.")
-        self._current_call_status = CallStatus.ENDED
-        self._active_contact = None
 
         if self.mock_mode:
+            self._current_call_status = CallStatus.ENDED
+            self._active_contact = None
             return True
 
         applescript = """
@@ -145,8 +159,11 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
             end tell
         end tell
         """
-        await self._run_applescript(applescript)
-        return True
+        success = await self._run_applescript(applescript) == "ok"
+        self._current_call_status = CallStatus.ENDED if success else CallStatus.FAILED
+        if success:
+            self._active_contact = None
+        return success
 
     async def open_chat(self, contact: Contact) -> bool:
         """Open WhatsApp chat with a contact."""
@@ -155,28 +172,28 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
             logger.info(f"[MOCK] WhatsApp chat opened for {contact.name}.")
             return True
 
-        phone = re.sub(r"[^\d+]", "", contact.phone_number or "")
-        if not phone:
+        phone = re.sub(r"\D", "", contact.phone_number or "")
+        if not 7 <= len(phone) <= 15:
             return False
 
         url = f"whatsapp://send?phone={phone}"
         try:
             proc = await asyncio.create_subprocess_exec("open", url)
-            await proc.wait()
-            return True
+            await asyncio.wait_for(proc.wait(), timeout=8.0)
+            return proc.returncode == 0
         except Exception as e:
             logger.error(f"Failed to open WhatsApp chat: {e}")
             return False
 
     async def send_message(self, contact: Contact, message: str) -> bool:
         """Send a WhatsApp text message to a contact."""
-        logger.info(f"Sending WhatsApp message to {contact.display_name()}: \"{message[:40]}...\"")
+        logger.info(f"Sending WhatsApp message to {contact.display_name()} ({len(message)} characters).")
         if self.mock_mode:
-            logger.info(f"[MOCK] WhatsApp message sent to {contact.name}: \"{message}\"")
+            logger.info(f"[MOCK] WhatsApp message sent to {contact.name}.")
             return True
 
-        phone = re.sub(r"[^\d+]", "", contact.phone_number or "")
-        if not phone:
+        phone = re.sub(r"\D", "", contact.phone_number or "")
+        if not 7 <= len(phone) <= 15:
             return False
 
         encoded_text = urllib.parse.quote(message)
@@ -185,7 +202,9 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
         try:
             # 1. Open WhatsApp chat with pre-populated text
             proc = await asyncio.create_subprocess_exec("open", url)
-            await proc.wait()
+            await asyncio.wait_for(proc.wait(), timeout=8.0)
+            if proc.returncode != 0:
+                return False
             await asyncio.sleep(0.8)  # Allow UI to open and populate message
 
             # 2. Press Return to send the message

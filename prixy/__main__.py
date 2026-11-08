@@ -42,7 +42,7 @@ def parse_arguments() -> argparse.Namespace:
         "--test-audio", action="store_true", help="Run microphone and speech synthesis audio hardware diagnostics."
     )
     parser.add_argument(
-        "--voice", "--siri", action="store_true", help="Run Prixy as a hands-free background voice assistant (like Siri), activating on 'Hey Prixy'."
+        "--voice", "--siri", action="store_true", help="Run Prixy as a background voice assistant; use the hotkey or Enter to activate reliably."
     )
     parser.add_argument(
         "--setup", action="store_true", help="Run interactive setup wizard to configure your name, preferences, and permissions."
@@ -66,11 +66,11 @@ async def run_voice_assistant() -> int:
     print("\n" + "=" * 65)
     print(f"   🔮  Prixy Hands-Free Voice Assistant (Siri Mode for {name})")
     print("=" * 65)
-    print("• Wake Command: Say \"Hey Prixy\" or \"Hey Siri\" to activate")
+    print("• Wake Command: Experimental ambient trigger; press Enter or use the hotkey for reliable activation")
     print("• Voice:        Samantha (macOS Siri Voice)")
     print("• Apple Music:  'Play Starboy', 'Pause', 'Shuffle', 'Like this song'")
     print("• WhatsApp:     'Call Rahul', 'Send a WhatsApp message to Mom'")
-    print(f"• User Profile: {name} (Hands-Free Permissions: {'GRANTED' if settings.auto_approve_actions else 'RESTRICTED'})")
+    print(f"• User Profile: {name} (WhatsApp sends/calls always require confirmation)")
     print("• Keyboard:     Press [Enter] in this terminal anytime to speak directly")
     print("• State:        Listening in background... (Press Ctrl+C to quit)")
     print("=" * 65 + "\n")
@@ -133,16 +133,9 @@ def run_setup() -> int:
         details_input = ""
     user_details = details_input if details_input else current_details
 
-    try:
-        perm_input = input("3. Grant full hands-free permissions for WhatsApp & Apple Music? (Y/n) [Y]: ").strip().lower()
-    except (EOFError, KeyboardInterrupt):
-        perm_input = "y"
-    auto_approve = "false" if perm_input in ("n", "no") else "true"
-
     # Update .env
     file_env["USER_NAME"] = user_name
     file_env["USER_DETAILS"] = user_details
-    file_env["PRIXY_AUTO_APPROVE_ACTIONS"] = auto_approve
     file_env["PRIXY_VOICE"] = "Samantha"
     file_env["PRIXY_STT_MODEL"] = "whisper-large-v3-turbo"
 
@@ -173,7 +166,6 @@ def run_setup() -> int:
         memory.set_preference("user_name", user_name, category="profile")
         if user_details:
             memory.set_preference("user_details", user_details, category="profile")
-        memory.set_preference("auto_approve_actions", auto_approve, category="permissions")
     except Exception:
         pass
 
@@ -181,12 +173,12 @@ def run_setup() -> int:
     print(f"• User Name:    {user_name}")
     print(f"• User Details: {user_details or '(None)'}")
     print(f"• Persona:      Siri (Samantha)")
-    print(f"• Permissions:  Hands-free autonomous approval = {auto_approve.upper()}")
+    print("• Permissions:  WhatsApp calls and messages require explicit confirmation")
 
     # Spoken welcome
     try:
         import subprocess
-        subprocess.Popen(["say", "-v", "Samantha", f"Hello {user_name}, I'm Siri. I'm all set up and ready to help you with Apple Music and WhatsApp."])
+        subprocess.Popen(["say", "-v", "Samantha", f"Hello {user_name}, I'm Prixy. Setup is saved. I can help with Apple Music and WhatsApp after you configure your API key and contacts."])
     except Exception:
         pass
 
@@ -268,7 +260,7 @@ async def run_permissions() -> int:
         pass
 
     # 5. Autonomous Permissions Status
-    print(f"\n5. ⚡ Hands-Free Auto Approval: {'ENABLED (Autonomous)' if settings.auto_approve_actions else 'DISABLED (Confirms every action)'}")
+    print("\n5. ⚡ WhatsApp calls and messages require explicit confirmation")
     print(f"   User Name: {settings.user_name}")
     print("=" * 65 + "\n")
     return 0

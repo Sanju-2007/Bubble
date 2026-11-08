@@ -111,6 +111,7 @@ class OpenAI_TTS(TTSEngine):
         self._client: Optional[AsyncOpenAI] = None
         self._fallback = MacOSSynthesisTTS()
         self._is_speaking = False
+        self._current_process: Optional[subprocess.Popen] = None
 
         if self.api_key and HAS_OPENAI:
             self._client = AsyncOpenAI(api_key=self.api_key)
@@ -145,6 +146,7 @@ class OpenAI_TTS(TTSEngine):
                     stdout=subprocess.DEVNULL,
                     stderr=subprocess.DEVNULL,
                 )
+                self._current_process = proc
                 await loop.run_in_executor(None, proc.communicate, audio_bytes)
             else:
                 await self._fallback.speak(text)
@@ -154,13 +156,14 @@ class OpenAI_TTS(TTSEngine):
             await self._fallback.speak(text)
         finally:
             self._is_speaking = False
+            self._current_process = None
 
     def stop(self) -> None:
         self._is_speaking = False
         self._fallback.stop()
-        if platform.system() == "Darwin":
+        if self._current_process and self._current_process.poll() is None:
             try:
-                subprocess.run(["pkill", "-9", "afplay"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                self._current_process.terminate()
             except Exception:
                 pass
 

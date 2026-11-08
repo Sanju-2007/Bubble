@@ -6,9 +6,14 @@ along with extensible local transcription fallback.
 
 from __future__ import annotations
 
+import asyncio
 import io
+import os
+import platform
+import tempfile
 from abc import ABC, abstractmethod
-from typing import Optional
+from pathlib import Path
+from typing import Any, Optional
 
 from prixy.config.settings import get_settings
 from prixy.core.logging import get_logger
@@ -109,6 +114,83 @@ class MockSTT(STTEngine):
         return res
 
 
+class MacOSSpeech_STT(STTEngine):
+    """On-device macOS speech recognition engine using Apple's native Speech.framework.
+
+    Runs 100% locally on Apple Silicon without transmitting ambient audio over the network.
+    Requires no cloud API key and operates with ultra-low latency.
+    """
+
+    def __init__(self, binary_path: Optional[Path] = None) -> None:
+        if binary_path:
+            self._binary_path = binary_path
+        else:
+            self._binary_path = Path(__file__).resolve().parent / "native" / "transcribe"
+
+    def is_available(self) -> bool:
+        """Check whether the native macOS speech recognition binary is available."""
+        if platform.system() != "Darwin":
+            return False
+        if not self._binary_path.exists():
+            # Attempt self-compilation from Swift source if swiftc is present
+            swift_src = self._binary_path.parent / "transcribe.swift"
+            if swift_src.exists():
+                try:
+                    import subprocess
+                    os.makedirs("/tmp/clang-cache", exist_ok=True)
+                    subprocess.run(
+                        [
+                            "swiftc",
+                            "-module-cache-path",
+                            "/tmp/clang-cache",
+                            "-O",
+                            "-parse-as-library",
+                            str(swift_src),
+                            "-o",
+                            str(self._binary_path),
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        check=False,
+                    )
+                    if self._binary_path.exists():
+                        os.chmod(self._binary_path, 0o755)
+                except Exception:
+                    pass
+        return self._binary_path.exists() and os.access(self._binary_path, os.X_OK)
+
+    async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:
+        if not self.is_available():
+            raise RuntimeError("macOS on-device speech recognition is not available or not compiled.")
+
+        with tempfile.NamedTemporaryFile("wb", suffix=".wav", delete=False) as tf:
+            tf.write(audio_wav_bytes)
+            temp_path = tf.name
+
+        try:
+            locale = "en-US"
+            proc = await asyncio.create_subprocess_exec(
+                str(self._binary_path),
+                temp_path,
+                locale,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.DEVNULL,
+            )
+            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+            transcript = stdout.decode("utf-8").strip()
+            if transcript:
+                logger.info(f"macOS on-device STT recognized: \"{transcript}\"")
+            return transcript
+        except Exception as e:
+            logger.warning(f"macOS on-device STT failed: {e}")
+            return ""
+        finally:
+            try:
+                os.unlink(temp_path)
+            except OSError:
+                pass
+
+
 class STTManager:
     """Manages active speech recognition provider with automatic fallback."""
 
@@ -119,22 +201,44 @@ class STTManager:
     ) -> None:
         settings = get_settings()
         selected_engine = engine or stt_backend
+        self._local_engine: Optional[STTEngine] = (
+            MacOSSpeech_STT() if platform.system() == "Darwin" and MacOSSpeech_STT().is_available() else None
+        )
+
         if selected_engine:
             self.engine = selected_engine
         elif settings.openai_api_key and HAS_OPENAI:
             self.engine = WhisperAPI_STT(api_key=settings.openai_api_key, model=settings.stt_model)
+        elif self._local_engine:
+            logger.info("Using native macOS on-device speech recognition (no cloud API key required).")
+            self.engine = self._local_engine
         else:
-            logger.warning("No OpenAI API key found for STT. Defaulting to MockSTT.")
-            self.engine = MockSTT()
+            logger.warning("No speech recognition provider configured; voice commands are disabled.")
+            self.engine = None
 
     async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:
         """Transcribe audio bytes using the configured engine with automatic fallback."""
-        try:
-            return await self.engine.transcribe(audio_wav_bytes, language=language)
-        except Exception as e:
-            logger.warning(f"Primary STT failed ({e}). Falling back to MockSTT.")
-            fallback = MockSTT(default_transcript="What is the system status?")
-            return await fallback.transcribe(audio_wav_bytes, language=language)
+        if self.engine is None and self._local_engine is None:
+            raise RuntimeError("Voice input needs a configured speech recognition provider or local macOS engine.")
+
+        # 1. Try configured primary engine
+        if self.engine is not None:
+            try:
+                res = await self.engine.transcribe(audio_wav_bytes, language=language)
+                if res:
+                    return res
+            except Exception as e:
+                logger.warning(f"Primary STT failed ({e}). Checking local engine.")
+
+        # 2. Try on-device macOS engine fallback if available and not already used
+        if self._local_engine and self.engine != self._local_engine:
+            try:
+                logger.info("Attempting on-device macOS speech recognition fallback.")
+                return await self._local_engine.transcribe(audio_wav_bytes, language=language)
+            except Exception as le:
+                logger.error(f"Local STT fallback also failed: {le}")
+
+        return ""
 
     async def transcribe_safe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> Optional[str]:
         """Safely transcribe without raising, returning None if the engine fails."""

@@ -5,7 +5,6 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLevel
-from prixy.config.settings import get_settings
 from prixy.integrations.whatsapp.base import Contact, WhatsAppAdapter
 from prixy.integrations.whatsapp.macos_whatsapp import MacOSWhatsAppAdapter
 
@@ -39,8 +38,32 @@ class InitiateWhatsAppCallAction(BaseAction):
             "required": ["contact_name"],
         }
 
+    def confirmation_prompt(self, params: dict[str, Any]) -> str:
+        return f"Should I call {params['contact_name']} on WhatsApp?"
+
+    async def prepare_confirmation(self, params: dict[str, Any]) -> ActionResult:
+        name = params["contact_name"].strip()
+        candidates = await self.adapter.resolve_contact(name)
+        if not candidates:
+            return ActionResult.fail(error=f"No contact found matching '{name}'.")
+        if len(candidates) != 1:
+            options = ", ".join(contact.display_name() for contact in candidates)
+            return ActionResult.fail(error=f"That name is ambiguous. Matches: {options}.")
+        target = candidates[0]
+        phone = "".join(ch for ch in (target.phone_number or "") if ch.isdigit())
+        if not 7 <= len(phone) <= 15:
+            return ActionResult.fail(error=f"{target.name} does not have a valid phone number.")
+        bound = {"contact_name": target.name, "_bound_phone": phone}
+        return ActionResult.needs_confirmation(
+            prompt=f"Should I call {target.name} ({target.phone_number}) on WhatsApp?",
+            data=bound,
+            metadata={"bound_contact": target.name, "bound_phone": phone},
+        )
+
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
         contact_name = params["contact_name"].strip()
+        if not contact_name:
+            return ActionResult.fail(error="Contact name cannot be empty.")
 
         # 1. Resolve contact
         candidates = await self.adapter.resolve_contact(contact_name)
@@ -61,10 +84,13 @@ class InitiateWhatsAppCallAction(BaseAction):
             return ActionResult.fail(error="Ambiguous contact query.", message=ambiguity_msg)
 
         target_contact: Contact = candidates[0]
+        bound_phone = params.get("_bound_phone")
+        actual_phone = "".join(ch for ch in (target_contact.phone_number or "") if ch.isdigit())
+        if bound_phone and actual_phone != bound_phone:
+            return ActionResult.fail(error="The contact number changed after approval. Please request the call again.")
 
         # 3. Check for User Confirmation or Granted Permissions
-        settings = get_settings()
-        needs_conf = self.enforce_confirmation if self.enforce_confirmation is not None else not settings.auto_approve_actions
+        needs_conf = self.enforce_confirmation if self.enforce_confirmation is not None else True
         if not context.confirmed_by_user and needs_conf:
             prompt = f"I found {target_contact.name}. Should I call them on WhatsApp?"
             return ActionResult.needs_confirmation(
@@ -116,8 +142,9 @@ class EndWhatsAppCallAction(BaseAction):
         }
 
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
-        await self.adapter.end_call()
-        return ActionResult.ok(message="Ended WhatsApp call.")
+        if await self.adapter.end_call():
+            return ActionResult.ok(message="Ended WhatsApp call.")
+        return ActionResult.fail(error="Could not verify that the WhatsApp call ended.")
 
 
 class SearchContactsAction(BaseAction):
@@ -192,9 +219,36 @@ class SendWhatsAppMessageAction(BaseAction):
             "required": ["contact_name", "message"],
         }
 
+    def confirmation_prompt(self, params: dict[str, Any]) -> str:
+        return f"Should I send this WhatsApp message to {params['contact_name']}: {params['message']}?"
+
+    async def prepare_confirmation(self, params: dict[str, Any]) -> ActionResult:
+        name = params["contact_name"].strip()
+        message = params["message"].strip()
+        if not message:
+            return ActionResult.fail(error="WhatsApp message cannot be empty.")
+        candidates = await self.adapter.resolve_contact(name)
+        if not candidates:
+            return ActionResult.fail(error=f"No contact found matching '{name}'.")
+        if len(candidates) != 1:
+            options = ", ".join(contact.display_name() for contact in candidates)
+            return ActionResult.fail(error=f"That name is ambiguous. Matches: {options}.")
+        target = candidates[0]
+        phone = "".join(ch for ch in (target.phone_number or "") if ch.isdigit())
+        if not 7 <= len(phone) <= 15:
+            return ActionResult.fail(error=f"{target.name} does not have a valid phone number.")
+        bound = {"contact_name": target.name, "message": message, "_bound_phone": phone}
+        return ActionResult.needs_confirmation(
+            prompt=f"Should I send this WhatsApp message to {target.name} ({target.phone_number}): {message}?",
+            data=bound,
+            metadata={"bound_contact": target.name, "bound_phone": phone},
+        )
+
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
         contact_name = params["contact_name"].strip()
         message = params["message"].strip()
+        if not contact_name or not message:
+            return ActionResult.fail(error="A contact name and non-empty message are required.")
 
         # 1. Resolve recipient
         candidates = await self.adapter.resolve_contact(contact_name)
@@ -212,10 +266,13 @@ class SendWhatsAppMessageAction(BaseAction):
             )
 
         target = candidates[0]
+        bound_phone = params.get("_bound_phone")
+        actual_phone = "".join(ch for ch in (target.phone_number or "") if ch.isdigit())
+        if bound_phone and actual_phone != bound_phone:
+            return ActionResult.fail(error="The contact number changed after approval. Please review and send again.")
 
         # 2. Check for User Confirmation or Granted Permissions
-        settings = get_settings()
-        needs_conf = self.enforce_confirmation if self.enforce_confirmation is not None else not settings.auto_approve_actions
+        needs_conf = self.enforce_confirmation if self.enforce_confirmation is not None else True
         if not context.confirmed_by_user and needs_conf:
             return ActionResult.needs_confirmation(
                 prompt=f"Should I send this message to {target.name} on WhatsApp: \"{message}\"?",
@@ -272,6 +329,8 @@ class OpenWhatsAppChatAction(BaseAction):
             try:
                 proc = await asyncio.create_subprocess_exec("open", "-a", "WhatsApp")
                 await proc.wait()
+                if proc.returncode != 0:
+                    return ActionResult.fail(error="Could not open WhatsApp.")
                 return ActionResult.ok(message="Opened WhatsApp.")
             except Exception as e:
                 return ActionResult.fail(error=f"Could not open WhatsApp: {e}")

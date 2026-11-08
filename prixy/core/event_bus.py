@@ -100,6 +100,7 @@ class EventBus:
 
     async def publish_async(self, event: Event) -> None:
         """Dispatch an event asynchronously to all registered listeners."""
+        self._loop = asyncio.get_running_loop()
         key = event.event_type.value if isinstance(event.event_type, EventType) else str(event.event_type)
         listeners = list(self._subscribers.get(key, []))
 
@@ -116,13 +117,19 @@ class EventBus:
         """Dispatch an event synchronously to sync listeners and schedule async listeners."""
         key = event.event_type.value if isinstance(event.event_type, EventType) else str(event.event_type)
         listeners = list(self._subscribers.get(key, []))
-        loop = self._get_loop()
+        current_loop = self._get_loop()
+        if current_loop is not None:
+            self._loop = current_loop
+        loop = current_loop or self._loop
 
         for listener in listeners:
             try:
                 if inspect.iscoroutinefunction(listener):
                     if loop and loop.is_running():
-                        loop.create_task(listener(event))
+                        if loop is self._get_loop():
+                            loop.create_task(listener(event))
+                        else:
+                            loop.call_soon_threadsafe(lambda: loop.create_task(listener(event)))
                     else:
                         asyncio.run(listener(event))
                 else:

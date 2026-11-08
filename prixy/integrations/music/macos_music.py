@@ -43,7 +43,13 @@ class MacOSAppleMusicAdapter(MusicAdapter):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await proc.communicate()
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=8.0)
+            except asyncio.TimeoutError:
+                proc.kill()
+                await proc.communicate()
+                logger.warning("Apple Music AppleScript timed out after 8 seconds.")
+                return ""
             if proc.returncode != 0:
                 err_text = stderr.decode("utf-8").strip()
                 logger.warning(f"AppleScript error (code {proc.returncode}): {err_text}")
@@ -57,17 +63,13 @@ class MacOSAppleMusicAdapter(MusicAdapter):
         if self.mock_mode:
             self._mock_track.playback_state = PlaybackState.PLAYING
             return True
-        script = 'tell application "Music" to play'
-        await self._run_applescript(script)
-        return True
+        return await self._run_applescript(f'tell application "Music" to play\nreturn "ok"') == "ok"
 
     async def pause(self) -> bool:
         if self.mock_mode:
             self._mock_track.playback_state = PlaybackState.PAUSED
             return True
-        script = 'tell application "Music" to pause'
-        await self._run_applescript(script)
-        return True
+        return await self._run_applescript(f'tell application "Music" to pause\nreturn "ok"') == "ok"
 
     async def toggle_play_pause(self) -> bool:
         if self.mock_mode:
@@ -76,34 +78,26 @@ class MacOSAppleMusicAdapter(MusicAdapter):
             else:
                 self._mock_track.playback_state = PlaybackState.PLAYING
             return True
-        script = 'tell application "Music" to playpause'
-        await self._run_applescript(script)
-        return True
+        return await self._run_applescript(f'tell application "Music" to playpause\nreturn "ok"') == "ok"
 
     async def next_track(self) -> bool:
         if self.mock_mode:
             self._mock_track.title = "Next Song"
             return True
-        script = 'tell application "Music" to next track'
-        await self._run_applescript(script)
-        return True
+        return await self._run_applescript(f'tell application "Music" to next track\nreturn "ok"') == "ok"
 
     async def previous_track(self) -> bool:
         if self.mock_mode:
             self._mock_track.title = "Previous Song"
             return True
-        script = 'tell application "Music" to previous track'
-        await self._run_applescript(script)
-        return True
+        return await self._run_applescript(f'tell application "Music" to previous track\nreturn "ok"') == "ok"
 
     async def set_volume(self, volume: int) -> bool:
         clamped = max(0, min(100, volume))
         if self.mock_mode:
             self._mock_track.volume = clamped
             return True
-        script = f'tell application "Music" to set sound volume to {clamped}'
-        await self._run_applescript(script)
-        return True
+        return await self._run_applescript(f'tell application "Music" to set sound volume to {clamped}\nreturn "ok"') == "ok"
 
     async def get_current_track(self) -> Optional[TrackInfo]:
         if self.mock_mode:
@@ -164,7 +158,7 @@ class MacOSAppleMusicAdapter(MusicAdapter):
             return True
 
         # Escape quotes in playlist name
-        safe_name = playlist_name.replace('"', '\\"')
+        safe_name = playlist_name.replace('\\', '\\\\').replace('"', '\\"')
         script = f"""
         tell application "Music"
             try
@@ -187,7 +181,7 @@ class MacOSAppleMusicAdapter(MusicAdapter):
             self._mock_track.playback_state = PlaybackState.PLAYING
             return True
 
-        safe_query = query.replace('"', '\\"')
+        safe_query = query.replace('\\', '\\\\').replace('"', '\\"')
         script = f"""
         tell application "Music"
             try
@@ -206,19 +200,13 @@ class MacOSAppleMusicAdapter(MusicAdapter):
         res = await self._run_applescript(script)
         if res == "ok":
             return True
+        if res == "fail":
+            return False
 
-        # Fallback: open Apple Music search URL for streaming catalog and play
-        import urllib.parse
-        encoded = urllib.parse.quote(query)
-        try:
-            proc = await asyncio.create_subprocess_exec("open", f"music://music.apple.com/search?term={encoded}")
-            await proc.wait()
-            await asyncio.sleep(0.5)
-            await self.play()
-            return True
-        except Exception:
-            await self.play()
-            return True
+        # Opening a catalog search page does not prove that a result was
+        # selected or playback began. Return failure so the assistant doesn't
+        # claim success for a search-only fallback.
+        return False
 
     async def like_current_track(self) -> bool:
         """Mark the currently playing track as Loved in Apple Music."""

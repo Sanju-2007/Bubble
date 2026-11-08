@@ -96,6 +96,17 @@ class BaseAction(ABC):
                 raise ValueError(f"Missing required parameter '{req}' for tool '{self.name}'.")
         return params
 
+    def confirmation_prompt(self, params: dict[str, Any]) -> str:
+        """Return the user-facing details for a gated action."""
+        return f"Prixy requires your confirmation to execute '{self.name}'."
+
+    async def prepare_confirmation(self, params: dict[str, Any]) -> ActionResult:
+        """Prepare a confirmation result; outbound actions can resolve/bind targets here."""
+        return ActionResult.needs_confirmation(
+            prompt=self.confirmation_prompt(params),
+            data=params,
+        )
+
     @abstractmethod
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
         """Execute the action asynchronously within a controlled context."""

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import datetime
+import platform
+from pathlib import Path
 import signal
 from typing import Any, Optional
 
@@ -92,20 +94,36 @@ class GetSystemStatusAction(BaseAction):
 
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
         from prixy.config.settings import get_settings
+        from prixy.integrations.whatsapp.contacts import ContactBookManager
         settings = get_settings()
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        is_macos = platform.system() == "Darwin"
+        music_installed = is_macos and any(
+            Path(path).exists()
+            for path in ("/System/Applications/Music.app", "/Applications/Music.app")
+        )
+        whatsapp_installed = await MacOSWhatsAppAdapter().is_app_installed() if is_macos else False
+        contacts_count = len(ContactBookManager().list_contacts())
         status_data = {
             "assistant": "Prixy",
             "status": "online",
             "current_time": now,
-            "os": "macOS",
+            "os": platform.system(),
             "user": settings.user_name,
-            "apple_music": "ready",
-            "whatsapp": "ready",
+            "ai_provider": "configured" if settings.openai_api_key else "missing_api_key",
+            "apple_music": "installed" if music_installed else "unavailable_or_non_macos",
+            "whatsapp": "installed" if whatsapp_installed else "unavailable_or_non_macos",
+            "contacts_configured": contacts_count,
+            "outbound_confirmation_required": True,
         }
         return ActionResult.ok(
             data=status_data,
-            message=f"All systems are operating normally, {settings.user_name}. Apple Music and WhatsApp integrations are active and ready.",
+            message=(
+                f"Prixy is running, {settings.user_name}. "
+                + ("AI is configured. " if settings.openai_api_key else "AI needs an API key in Settings. ")
+                + ("Apple Music is installed. " if music_installed else "Apple Music isn't available on this Mac. ")
+                + ("WhatsApp is installed." if whatsapp_installed else "WhatsApp Desktop wasn't detected.")
+            ),
         )
 
 
@@ -166,6 +184,20 @@ class PrixyApplication:
         self.action_registry.register(RememberFactAction(self.memory))
         self.action_registry.register(RecallMemoriesAction(self.memory))
         self.action_registry.register(ForgetMemoryAction(self.memory))
+
+    def reload_ai_clients(self) -> None:
+        """Apply changed provider credentials and models without restarting Prixy."""
+        from prixy.brain.llm_client import OpenAILLMClient
+        from prixy.voice.stt import STTManager
+        from prixy.voice.tts import TTSManager
+
+        self.brain.llm_client = OpenAILLMClient(
+            api_key=self.settings.openai_api_key,
+            model=self.settings.openai_model_chat,
+        )
+        if self.voice_pipeline:
+            self.voice_pipeline.stt = STTManager()
+            self.voice_pipeline.tts = TTSManager()
 
     async def start(self) -> None:
         """Start the application and its background workers."""
