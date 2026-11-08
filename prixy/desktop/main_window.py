@@ -556,3 +556,4 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
 
     def mouseReleaseEvent(self, event: QMouseEvent) -> None:  # type: ignore
         self._drag_pos = None
+

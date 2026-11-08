@@ -34,6 +34,7 @@ try:
         QLineEdit,
         QPushButton,
         QVBoxLayout,
+        QWidget,
     )
 
     HAS_PYSIDE = True
@@ -169,14 +170,16 @@ class SettingsPanel(QDialog):  # type: ignore
             )
         )
 
-        key_row = QHBoxLayout()
+        key_container = QWidget()
+        key_row = QHBoxLayout(key_container)
+        key_row.setContentsMargins(0, 0, 0, 0)
         key_row.addWidget(self._api_key_input)
         key_row.addWidget(show_key_btn)
 
         self._model_combo = QComboBox()
         self._model_combo.addItems(["gpt-4o", "gpt-4o-mini", "gpt-4-turbo"])
 
-        ai_form.addRow("OpenAI API Key:", key_row)
+        ai_form.addRow("OpenAI API Key:", key_container)
         ai_form.addRow("Chat Model:", self._model_combo)
         root.addWidget(ai_group)
 
@@ -307,3 +310,4 @@ class SettingsPanel(QDialog):  # type: ignore
         )
 
         self.accept()
+

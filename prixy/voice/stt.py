@@ -89,10 +89,15 @@ class MockSTT(STTEngine):
 class STTManager:
     """Manages active speech recognition provider with automatic fallback."""
 
-    def __init__(self, engine: Optional[STTEngine] = None) -> None:
+    def __init__(
+        self,
+        engine: Optional[STTEngine] = None,
+        stt_backend: Optional[STTEngine] = None,
+    ) -> None:
         settings = get_settings()
-        if engine:
-            self.engine = engine
+        selected_engine = engine or stt_backend
+        if selected_engine:
+            self.engine = selected_engine
         elif settings.openai_api_key and HAS_OPENAI:
             self.engine = WhisperAPI_STT(api_key=settings.openai_api_key, model=settings.stt_model)
         else:
@@ -100,11 +105,19 @@ class STTManager:
             self.engine = MockSTT()
 
     async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:
-        """Transcribe audio bytes using the configured engine."""
+        """Transcribe audio bytes using the configured engine with automatic fallback."""
         try:
             return await self.engine.transcribe(audio_wav_bytes, language=language)
         except Exception as e:
             logger.warning(f"Primary STT failed ({e}). Falling back to MockSTT.")
             fallback = MockSTT(default_transcript="What is the system status?")
             return await fallback.transcribe(audio_wav_bytes, language=language)
+
+    async def transcribe_safe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> Optional[str]:
+        """Safely transcribe without raising, returning None if the engine fails."""
+        try:
+            return await self.engine.transcribe(audio_wav_bytes, language=language)
+        except Exception as e:
+            logger.warning(f"STT safe transcription caught error: {e}")
+            return None
 

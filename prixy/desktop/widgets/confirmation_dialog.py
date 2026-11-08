@@ -228,3 +228,4 @@ class ConfirmationDialog(QDialog):
             )
         )
         self.reject()
+

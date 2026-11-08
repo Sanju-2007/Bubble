@@ -192,3 +192,4 @@ class PrixySystemTray(QSystemTrayIcon):  # type: ignore
                 QSystemTrayIcon.MessageIcon.Information,
                 duration_ms,
             )
+

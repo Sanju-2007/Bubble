@@ -37,37 +37,47 @@ class TestVoiceOrbWidget(unittest.TestCase):
 
     def setUp(self):
         self.app = _get_or_create_app()
+        self.orbs = []
+
+    def tearDown(self):
+        for orb in self.orbs:
+            if hasattr(orb, "_timer") and orb._timer.isActive():
+                orb._timer.stop()
+        self.orbs.clear()
+        if self.app:
+            self.app.processEvents()
+
+    def _create_orb(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        orb = VoiceOrbWidget()
+        self.orbs.append(orb)
+        return orb
 
     def test_import(self):
         from prixy.desktop.widgets.orb import VoiceOrbWidget
         self.assertTrue(callable(VoiceOrbWidget))
 
     def test_initial_state_is_idle(self):
-        from prixy.desktop.widgets.orb import VoiceOrbWidget
-        orb = VoiceOrbWidget()
+        orb = self._create_orb()
         self.assertEqual(orb.state, "idle")
 
     def test_set_state_listening(self):
-        from prixy.desktop.widgets.orb import VoiceOrbWidget
-        orb = VoiceOrbWidget()
+        orb = self._create_orb()
         orb.set_state("listening")
         self.assertEqual(orb.state, "listening")
 
     def test_set_state_thinking(self):
-        from prixy.desktop.widgets.orb import VoiceOrbWidget
-        orb = VoiceOrbWidget()
+        orb = self._create_orb()
         orb.set_state("thinking")
         self.assertEqual(orb.state, "thinking")
 
     def test_set_state_speaking(self):
-        from prixy.desktop.widgets.orb import VoiceOrbWidget
-        orb = VoiceOrbWidget()
+        orb = self._create_orb()
         orb.set_state("speaking")
         self.assertEqual(orb.state, "speaking")
 
     def test_set_state_error(self):
-        from prixy.desktop.widgets.orb import VoiceOrbWidget
-        orb = VoiceOrbWidget()
+        orb = self._create_orb()
         orb.set_state("error")
         self.assertEqual(orb.state, "error")
 
@@ -108,10 +118,27 @@ class TestConfirmationDialog(unittest.TestCase):
 
     def setUp(self):
         self.app = _get_or_create_app()
+        self.dialogs = []
 
-    def test_dialog_instantiates(self):
+    def tearDown(self):
+        for dlg in self.dialogs:
+            dlg._stop_timer()
+        self.dialogs.clear()
+        if self.app:
+            self.app.processEvents()
+
+    def _create_dialog(self, action_id: str, contact_name: str, description: str):
         from prixy.desktop.widgets.confirmation_dialog import ConfirmationDialog
         dlg = ConfirmationDialog(
+            action_id=action_id,
+            contact_name=contact_name,
+            description=description,
+        )
+        self.dialogs.append(dlg)
+        return dlg
+
+    def test_dialog_instantiates(self):
+        dlg = self._create_dialog(
             action_id="initiate_whatsapp_call",
             contact_name="Test Contact",
             description="Call Test Contact on WhatsApp?",
@@ -123,13 +150,12 @@ class TestConfirmationDialog(unittest.TestCase):
     def test_cancel_emits_event(self):
         """Calling _on_cancel() should publish ACTION_CANCELLED on the event bus."""
         from prixy.core.event_bus import EventType, get_event_bus
-        from prixy.desktop.widgets.confirmation_dialog import ConfirmationDialog
 
         received = []
         bus = get_event_bus()
         bus.subscribe(EventType.ACTION_CANCELLED, lambda e: received.append(e))
 
-        dlg = ConfirmationDialog(
+        dlg = self._create_dialog(
             action_id="test_action",
             contact_name="Alice",
             description="Call Alice?",
@@ -143,13 +169,12 @@ class TestConfirmationDialog(unittest.TestCase):
     def test_confirm_emits_event(self):
         """Calling _on_confirm() should publish ACTION_CONFIRMED on the event bus."""
         from prixy.core.event_bus import EventType, get_event_bus
-        from prixy.desktop.widgets.confirmation_dialog import ConfirmationDialog
 
         received = []
         bus = get_event_bus()
         bus.subscribe(EventType.ACTION_CONFIRMED, lambda e: received.append(e))
 
-        dlg = ConfirmationDialog(
+        dlg = self._create_dialog(
             action_id="initiate_whatsapp_call",
             contact_name="Bob",
             description="Call Bob on WhatsApp?",
@@ -182,23 +207,33 @@ class TestSettingsPanel(unittest.TestCase):
 
     def setUp(self):
         self.app = _get_or_create_app()
+        self.panels = []
 
-    def test_panel_instantiates(self):
+    def tearDown(self):
+        self.panels.clear()
+        if self.app:
+            self.app.processEvents()
+
+    def _create_panel(self):
         from prixy.desktop.settings_panel import SettingsPanel
         panel = SettingsPanel()
+        self.panels.append(panel)
+        return panel
+
+    def test_panel_instantiates(self):
+        panel = self._create_panel()
         self.assertIsNotNone(panel)
         self.assertIn("Settings", panel.windowTitle())
 
     def test_model_combo_has_options(self):
-        from prixy.desktop.settings_panel import SettingsPanel
-        panel = SettingsPanel()
+        panel = self._create_panel()
         self.assertGreater(panel._model_combo.count(), 0)
 
     def test_voice_combo_has_options(self):
-        from prixy.desktop.settings_panel import SettingsPanel
-        panel = SettingsPanel()
+        panel = self._create_panel()
         self.assertGreater(panel._voice_combo.count(), 0)
 
 
 if __name__ == "__main__":
     unittest.main()
+
