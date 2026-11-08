@@ -24,3 +24,4 @@ def get_system_prompt(custom_instructions: str | None = None) -> str:
     if custom_instructions:
         return f"{PRIXY_SYSTEM_PROMPT}\n\nUser Preferences & Additional Instructions:\n{custom_instructions}"
     return PRIXY_SYSTEM_PROMPT
+

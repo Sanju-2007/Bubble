@@ -147,3 +147,4 @@ class MemoryStorage:
                 (limit,),
             ).fetchall()
             return [dict(r) for r in rows]
+

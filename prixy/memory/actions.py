@@ -113,3 +113,4 @@ class ForgetMemoryAction(BaseAction):
         if deleted:
             return ActionResult.ok(message="Memory removed successfully.")
         return ActionResult.fail(error="Memory not found or not specified.")
+

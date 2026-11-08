@@ -161,3 +161,4 @@ class WakeWordManager:
                     source="wake_word",
                 )
             )
+

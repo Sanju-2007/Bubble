@@ -146,3 +146,4 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
         """
         await self._run_applescript(applescript)
         return True
+

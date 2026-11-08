@@ -97,3 +97,4 @@ class ContactBookManager:
             return [c for c in self._contacts if c.name in close_names]
 
         return []
+

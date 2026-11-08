@@ -145,3 +145,4 @@ class SearchContactsAction(BaseAction):
             data=res_data,
             message=f"Found {len(contacts)} contact(s): {', '.join([c.display_name() for c in contacts])}.",
         )
+

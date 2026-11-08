@@ -1,0 +1,204 @@
+"""Tests for Phase 8 — Desktop UI components.
+
+These tests run completely headless (no real display needed).
+PySide6 presence is detected at import time:
+  • If installed  → tests run against real widget classes
+  • If missing    → tests are skipped automatically
+
+We NEVER open a real window or launch a QApplication in CI.
+Instead we use QApplication(sys.argv + ['--platform', 'offscreen'])
+which runs the entire Qt event loop without any display.
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+
+HAS_PYSIDE = False
+try:
+    from PySide6.QtWidgets import QApplication
+    HAS_PYSIDE = True
+except ImportError:
+    pass
+
+
+def _get_or_create_app():
+    """Return existing QApplication or create a headless offscreen one."""
+    app = QApplication.instance()
+    if app is None:
+        app = QApplication([sys.argv[0], "-platform", "offscreen"])
+    return app
+
+
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestVoiceOrbWidget(unittest.TestCase):
+    """VoiceOrbWidget state transitions and paint guard."""
+
+    def setUp(self):
+        self.app = _get_or_create_app()
+
+    def test_import(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        self.assertTrue(callable(VoiceOrbWidget))
+
+    def test_initial_state_is_idle(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        orb = VoiceOrbWidget()
+        self.assertEqual(orb.state, "idle")
+
+    def test_set_state_listening(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        orb = VoiceOrbWidget()
+        orb.set_state("listening")
+        self.assertEqual(orb.state, "listening")
+
+    def test_set_state_thinking(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        orb = VoiceOrbWidget()
+        orb.set_state("thinking")
+        self.assertEqual(orb.state, "thinking")
+
+    def test_set_state_speaking(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        orb = VoiceOrbWidget()
+        orb.set_state("speaking")
+        self.assertEqual(orb.state, "speaking")
+
+    def test_set_state_error(self):
+        from prixy.desktop.widgets.orb import VoiceOrbWidget
+        orb = VoiceOrbWidget()
+        orb.set_state("error")
+        self.assertEqual(orb.state, "error")
+
+
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestTheme(unittest.TestCase):
+    """Verify theme module exports expected color constants."""
+
+    def test_colors_are_strings(self):
+        from prixy.desktop.styles.theme import (
+            ACCENT_CYAN,
+            ACCENT_GREEN,
+            ACCENT_PURPLE,
+            ACCENT_RED,
+            BG_DARK,
+            TEXT_PRIMARY,
+        )
+        for name, val in [
+            ("ACCENT_CYAN", ACCENT_CYAN),
+            ("ACCENT_GREEN", ACCENT_GREEN),
+            ("ACCENT_PURPLE", ACCENT_PURPLE),
+            ("ACCENT_RED", ACCENT_RED),
+            ("BG_DARK", BG_DARK),
+            ("TEXT_PRIMARY", TEXT_PRIMARY),
+        ]:
+            self.assertIsInstance(val, str, msg=f"{name} should be a string")
+            self.assertTrue(val.startswith("#"), msg=f"{name} should be a hex colour")
+
+    def test_qss_string_exists(self):
+        from prixy.desktop.styles.theme import QSS_MAIN_WINDOW
+        self.assertIsInstance(QSS_MAIN_WINDOW, str)
+        self.assertIn("QMainWindow", QSS_MAIN_WINDOW)
+
+
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestConfirmationDialog(unittest.TestCase):
+    """ConfirmationDialog cancellation via public API (no real user click)."""
+
+    def setUp(self):
+        self.app = _get_or_create_app()
+
+    def test_dialog_instantiates(self):
+        from prixy.desktop.widgets.confirmation_dialog import ConfirmationDialog
+        dlg = ConfirmationDialog(
+            action_id="initiate_whatsapp_call",
+            contact_name="Test Contact",
+            description="Call Test Contact on WhatsApp?",
+        )
+        self.assertIsNotNone(dlg)
+        # Window title should be set
+        self.assertIn("Prixy", dlg.windowTitle())
+
+    def test_cancel_emits_event(self):
+        """Calling _on_cancel() should publish ACTION_CANCELLED on the event bus."""
+        from prixy.core.event_bus import EventType, get_event_bus
+        from prixy.desktop.widgets.confirmation_dialog import ConfirmationDialog
+
+        received = []
+        bus = get_event_bus()
+        bus.subscribe(EventType.ACTION_CANCELLED, lambda e: received.append(e))
+
+        dlg = ConfirmationDialog(
+            action_id="test_action",
+            contact_name="Alice",
+            description="Call Alice?",
+        )
+        # Directly invoke cancel handler (simulates user clicking Cancel)
+        dlg._on_cancel()
+
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0].payload["action_id"], "test_action")
+
+    def test_confirm_emits_event(self):
+        """Calling _on_confirm() should publish ACTION_CONFIRMED on the event bus."""
+        from prixy.core.event_bus import EventType, get_event_bus
+        from prixy.desktop.widgets.confirmation_dialog import ConfirmationDialog
+
+        received = []
+        bus = get_event_bus()
+        bus.subscribe(EventType.ACTION_CONFIRMED, lambda e: received.append(e))
+
+        dlg = ConfirmationDialog(
+            action_id="initiate_whatsapp_call",
+            contact_name="Bob",
+            description="Call Bob on WhatsApp?",
+        )
+        dlg._on_confirm()
+
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0].payload["contact"], "Bob")
+
+
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestSystemTrayPixmap(unittest.TestCase):
+    """Verify the tray icon pixmap can be generated without errors."""
+
+    def setUp(self):
+        self.app = _get_or_create_app()
+
+    def test_make_tray_pixmap(self):
+        from prixy.desktop.system_tray import _make_tray_pixmap
+        from PySide6.QtGui import QPixmap
+        pix = _make_tray_pixmap(32)
+        self.assertIsInstance(pix, QPixmap)
+        self.assertEqual(pix.width(), 32)
+        self.assertEqual(pix.height(), 32)
+
+
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestSettingsPanel(unittest.TestCase):
+    """SettingsPanel smoke test — verify it instantiates without error."""
+
+    def setUp(self):
+        self.app = _get_or_create_app()
+
+    def test_panel_instantiates(self):
+        from prixy.desktop.settings_panel import SettingsPanel
+        panel = SettingsPanel()
+        self.assertIsNotNone(panel)
+        self.assertIn("Settings", panel.windowTitle())
+
+    def test_model_combo_has_options(self):
+        from prixy.desktop.settings_panel import SettingsPanel
+        panel = SettingsPanel()
+        self.assertGreater(panel._model_combo.count(), 0)
+
+    def test_voice_combo_has_options(self):
+        from prixy.desktop.settings_panel import SettingsPanel
+        panel = SettingsPanel()
+        self.assertGreater(panel._voice_combo.count(), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

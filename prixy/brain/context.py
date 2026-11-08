@@ -113,3 +113,4 @@ class DialogueContext:
     def turn_count(self) -> int:
         """Count how many user queries have occurred in current session."""
         return sum(1 for m in self._history if m.role == MessageRole.USER)
+

@@ -149,3 +149,4 @@ class GetNowPlayingAction(BaseAction):
         if not track:
             return ActionResult.ok(data={}, message="No music is currently playing.")
         return ActionResult.ok(data=track.to_dict(), message=track.summary())
+

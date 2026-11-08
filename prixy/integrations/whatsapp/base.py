@@ -56,3 +56,4 @@ class WhatsAppAdapter(ABC):
     async def end_call(self) -> bool:
         """Terminate the active voice call."""
         pass
+

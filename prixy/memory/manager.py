@@ -113,3 +113,4 @@ class MemoryManager:
             parts.append("Remembered Personal Context:\n" + "\n".join(mem_lines))
 
         return "\n\n".join(parts)
+

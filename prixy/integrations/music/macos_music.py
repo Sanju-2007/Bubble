@@ -210,3 +210,4 @@ class MacOSAppleMusicAdapter(MusicAdapter):
         # Fallback: simple system play
         await self.play()
         return True
+

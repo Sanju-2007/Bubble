@@ -98,3 +98,4 @@ class MusicAdapter(ABC):
     async def play_playlist(self, playlist_name: str) -> bool:
         """Play a specific user playlist."""
         pass
+
