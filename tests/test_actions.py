@@ -53,7 +53,7 @@ class TestActionRegistry(unittest.IsolatedAsyncioTestCase):
     """Test suite for tool registry, OpenAI schema exports, and risk validation."""
 
     def setUp(self) -> None:
-        self.registry = ActionRegistry()
+        self.registry = ActionRegistry(enforce_confirmation=True)
         self.registry.register(MockLowRiskAction())
         self.registry.register(MockHighRiskAction())
 

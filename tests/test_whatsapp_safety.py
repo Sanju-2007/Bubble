@@ -34,10 +34,10 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         self.contact_book._save()
 
         self.adapter = MacOSWhatsAppAdapter(contact_book=self.contact_book, mock_mode=True)
-        self.call_action = InitiateWhatsAppCallAction(self.adapter)
+        self.call_action = InitiateWhatsAppCallAction(self.adapter, enforce_confirmation=True)
         self.end_action = EndWhatsAppCallAction(self.adapter)
         self.search_action = SearchContactsAction(self.adapter)
-        self.send_msg_action = SendWhatsAppMessageAction(self.adapter)
+        self.send_msg_action = SendWhatsAppMessageAction(self.adapter, enforce_confirmation=True)
         self.open_chat_action = OpenWhatsAppChatAction(self.adapter)
 
     async def asyncTearDown(self) -> None:
@@ -143,6 +143,24 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         res_app = await self.open_chat_action.execute({}, ctx)
         self.assertTrue(res_app.success)
         self.assertEqual(res_app.message, "Opened WhatsApp.")
+
+    async def test_autonomous_mode_initiates_call_without_confirmation(self) -> None:
+        auto_call_action = InitiateWhatsAppCallAction(self.adapter, enforce_confirmation=False)
+        ctx = ActionContext(confirmed_by_user=False)
+        res = await auto_call_action.execute({"contact_name": "Alice Wonderland"}, ctx)
+        self.assertTrue(res.success)
+        self.assertFalse(res.requires_confirmation)
+        self.assertIn("Initiating your WhatsApp call to Alice Wonderland", res.message)
+
+    async def test_autonomous_mode_sends_message_without_confirmation(self) -> None:
+        auto_send_action = SendWhatsAppMessageAction(self.adapter, enforce_confirmation=False)
+        ctx = ActionContext(confirmed_by_user=False)
+        res = await auto_send_action.execute(
+            {"contact_name": "Alice Wonderland", "message": "Autonomous greeting"}, ctx
+        )
+        self.assertTrue(res.success)
+        self.assertFalse(res.requires_confirmation)
+        self.assertIn("Sent WhatsApp message to Alice Wonderland", res.message)
 
 
 if __name__ == "__main__":

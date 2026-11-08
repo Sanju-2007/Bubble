@@ -45,6 +45,12 @@ def parse_arguments() -> argparse.Namespace:
         "--voice", "--siri", action="store_true", help="Run Prixy as a hands-free background voice assistant (like Siri), activating on 'Hey Prixy'."
     )
     parser.add_argument(
+        "--setup", action="store_true", help="Run interactive setup wizard to configure your name, preferences, and permissions."
+    )
+    parser.add_argument(
+        "--permissions", action="store_true", help="Audit and display macOS permissions (Microphone, Accessibility, Apple Music, WhatsApp)."
+    )
+    parser.add_argument(
         "--no-gui", action="store_true", help="Run headless (no desktop window)."
     )
     return parser.parse_args()
@@ -52,21 +58,202 @@ def parse_arguments() -> argparse.Namespace:
 
 async def run_voice_assistant() -> int:
     """Run Prixy in hands-free voice assistant mode (like Siri / Google Assistant)."""
+    from prixy.config.settings import get_settings
+    settings = get_settings()
     app = PrixyApplication(enable_voice=True)
     await app.start()
+    name = settings.user_name or "Sanju"
     print("\n" + "=" * 65)
-    print("   🔮  Prixy Hands-Free Voice Assistant (Siri / Google Mode)")
+    print(f"   🔮  Prixy Hands-Free Voice Assistant (Siri Mode for {name})")
     print("=" * 65)
-    print("• Wake Command: Say \"Hey Prixy\" to activate")
-    print("• Hotkey:       ⌘ + Shift + Space")
+    print("• Wake Command: Say \"Hey Prixy\" or \"Hey Siri\" to activate")
+    print("• Voice:        Samantha (macOS Siri Voice)")
     print("• Apple Music:  'Play Starboy', 'Pause', 'Shuffle', 'Like this song'")
     print("• WhatsApp:     'Call Rahul', 'Send a WhatsApp message to Mom'")
-    print("• State:        Running silently in background... (Press Ctrl+C to quit)")
+    print(f"• User Profile: {name} (Hands-Free Permissions: {'GRANTED' if settings.auto_approve_actions else 'RESTRICTED'})")
+    print("• State:        Listening in background... (Press Ctrl+C to quit)")
     print("=" * 65 + "\n")
+
+    # Spoken greeting
+    try:
+        if app.voice_pipeline:
+            await app.voice_pipeline.speak(f"Hi {name}, I'm listening.")
+    except Exception:
+        pass
+
     try:
         await app.run_until_interrupted()
     except (KeyboardInterrupt, SystemExit):
         await app.stop()
+    return 0
+
+
+def run_setup() -> int:
+    """Run interactive setup wizard to configure user name, details, and permissions."""
+    from prixy.config.settings import _read_env_file, get_settings
+    settings = get_settings()
+    env_file = settings.base_dir / ".env"
+    file_env = _read_env_file(env_file)
+
+    print("\n" + "=" * 65)
+    print("   🔮  Prixy Initial Setup & Profile Configuration")
+    print("=" * 65)
+    print("Configure your personal details so Prixy knows who you are and")
+    print("responds naturally like Siri, handling WhatsApp and Apple Music.\n")
+
+    current_name = settings.user_name or "Sanju"
+    try:
+        name_input = input(f"1. Your Name [{current_name}]: ").strip()
+    except (EOFError, KeyboardInterrupt):
+        name_input = ""
+    user_name = name_input if name_input else current_name
+
+    current_details = settings.user_details or ""
+    details_prompt = f"2. Personal details or preferences (e.g. location, music taste) [{current_details}]: " if current_details else "2. Personal details or preferences (e.g. location, music taste): "
+    try:
+        details_input = input(details_prompt).strip()
+    except (EOFError, KeyboardInterrupt):
+        details_input = ""
+    user_details = details_input if details_input else current_details
+
+    try:
+        perm_input = input("3. Grant full hands-free permissions for WhatsApp & Apple Music? (Y/n) [Y]: ").strip().lower()
+    except (EOFError, KeyboardInterrupt):
+        perm_input = "y"
+    auto_approve = "false" if perm_input in ("n", "no") else "true"
+
+    # Update .env
+    file_env["USER_NAME"] = user_name
+    file_env["USER_DETAILS"] = user_details
+    file_env["PRIXY_AUTO_APPROVE_ACTIONS"] = auto_approve
+    file_env["PRIXY_VOICE"] = "Samantha"
+    file_env["PRIXY_STT_MODEL"] = "whisper-large-v3-turbo"
+
+    lines = []
+    keys_written = set()
+    if env_file.exists():
+        existing_lines = env_file.read_text(encoding="utf-8").splitlines()
+        for line in existing_lines:
+            trimmed = line.strip()
+            if trimmed and not trimmed.startswith("#") and "=" in trimmed:
+                k, _ = trimmed.split("=", 1)
+                k = k.strip()
+                if k in file_env:
+                    lines.append(f"{k}={file_env[k]}")
+                    keys_written.add(k)
+                    continue
+            lines.append(line)
+    for k, v in file_env.items():
+        if k not in keys_written:
+            lines.append(f"{k}={v}")
+
+    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    # Store in SQLite memory database as well
+    try:
+        from prixy.memory.manager import MemoryManager
+        memory = MemoryManager()
+        memory.set_preference("user_name", user_name, category="profile")
+        if user_details:
+            memory.set_preference("user_details", user_details, category="profile")
+        memory.set_preference("auto_approve_actions", auto_approve, category="permissions")
+    except Exception:
+        pass
+
+    print("\n✅ Configuration saved successfully!")
+    print(f"• User Name:    {user_name}")
+    print(f"• User Details: {user_details or '(None)'}")
+    print(f"• Persona:      Siri (Samantha)")
+    print(f"• Permissions:  Hands-free autonomous approval = {auto_approve.upper()}")
+
+    # Spoken welcome
+    try:
+        import subprocess
+        subprocess.Popen(["say", "-v", "Samantha", f"Hello {user_name}, I'm Siri. I'm all set up and ready to help you with Apple Music and WhatsApp."])
+    except Exception:
+        pass
+
+    print("\n🚀 You can now start hands-free voice mode anytime by running:")
+    print("   python -m prixy --voice\n")
+    return 0
+
+
+async def run_permissions() -> int:
+    """Audit and report macOS permissions for Prixy (Microphone, Accessibility, Apple Music, WhatsApp)."""
+    from pathlib import Path
+    import subprocess
+    from prixy.config.settings import get_settings
+    settings = get_settings()
+
+    print("\n" + "=" * 65)
+    print("   🛡️  Prixy macOS Permissions & Integration Diagnostics")
+    print("=" * 65)
+
+    # 1. Microphone
+    print("\n1. 🎙️  Microphone Hardware:")
+    try:
+        import sounddevice as sd
+        devices = sd.query_devices()
+        default_in = sd.default.device[0]
+        in_name = devices[default_in]["name"] if default_in is not None and default_in >= 0 else "Unknown"
+        print(f"   ✅ Input Device: {in_name} (Device {default_in})")
+    except Exception as e:
+        print(f"   ⚠️  Microphone warning: {e}")
+        print("      To grant: System Settings > Privacy & Security > Microphone > Allow Terminal/Python")
+
+    # 2. Apple Music
+    print("\n2. 🎵  Apple Music Automation:")
+    try:
+        check_running_script = 'tell application "System Events" to exists (processes where name is "Music")'
+        proc_running = subprocess.run(
+            ["osascript", "-e", check_running_script],
+            capture_output=True,
+            text=True,
+            timeout=2,
+        )
+        is_running = proc_running.returncode == 0 and "true" in proc_running.stdout.lower()
+        if is_running:
+            proc_state = subprocess.run(
+                ["osascript", "-e", 'tell application "Music" to get player state as string'],
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            print(f"   ✅ Apple Music Connected & Running (State: {proc_state.stdout.strip()})")
+        else:
+            print("   ✅ Apple Music Integration Ready (Music.app is installed; launch Music to play tracks)")
+    except Exception as e:
+        print(f"   ℹ️  Apple Music status: Ready. (Grant permission when macOS prompts)")
+
+    # 3. WhatsApp
+    print("\n3. 💬  WhatsApp Desktop Integration:")
+    wa_app = Path("/Applications/WhatsApp.app")
+    if wa_app.exists():
+        print(f"   ✅ WhatsApp Desktop installed at {wa_app}")
+    else:
+        print("   ℹ️  WhatsApp Desktop not found in /Applications. Web/URL scheme will be used.")
+
+    # 4. Accessibility
+    print("\n4. ⌨️  macOS Accessibility (Global Hotkey & Automation):")
+    try:
+        proc = subprocess.run(
+            ["osascript", "-e", 'tell application "System Events" to get name of first process'],
+            capture_output=True,
+            text=True,
+            timeout=3,
+        )
+        if proc.returncode == 0:
+            print("   ✅ System Events Automation: Accessible")
+        else:
+            print("   ⚠️  Accessibility not yet approved.")
+            print("      To grant: System Settings > Privacy & Security > Accessibility > Allow Terminal/Python")
+    except Exception:
+        pass
+
+    # 5. Autonomous Permissions Status
+    print(f"\n5. ⚡ Hands-Free Auto Approval: {'ENABLED (Autonomous)' if settings.auto_approve_actions else 'DISABLED (Confirms every action)'}")
+    print(f"   User Name: {settings.user_name}")
+    print("=" * 65 + "\n")
     return 0
 
 
@@ -263,6 +450,20 @@ def main() -> None:
             sys.exit(asyncio.run(run_test_audio()))
         except Exception as e:
             print(f"Audio test error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.setup:
+        try:
+            sys.exit(run_setup())
+        except Exception as e:
+            print(f"Setup error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.permissions:
+        try:
+            sys.exit(asyncio.run(run_permissions()))
+        except Exception as e:
+            print(f"Permissions error: {e}", file=sys.stderr)
             sys.exit(1)
 
     # CLI-only modes

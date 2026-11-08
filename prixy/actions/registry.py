@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLevel
+from prixy.config.settings import get_settings
 from prixy.core.event_bus import Event, EventType, get_event_bus
 from prixy.core.logging import get_logger
 
@@ -14,9 +15,10 @@ logger = get_logger("action_registry")
 class ActionRegistry:
     """Manages available actions and securely governs their execution."""
 
-    def __init__(self) -> None:
+    def __init__(self, enforce_confirmation: Optional[bool] = None) -> None:
         self._actions: dict[str, BaseAction] = {}
         self._event_bus = get_event_bus()
+        self.enforce_confirmation = enforce_confirmation
 
     def register(self, action: BaseAction) -> None:
         """Register a new action with the assistant."""
@@ -69,7 +71,13 @@ class ActionRegistry:
         )
 
         # 2. Check if confirmation is required and not yet granted
-        needs_confirm = action.requires_confirmation or action.risk_level == RiskLevel.HIGH
+        settings = get_settings()
+        should_enforce = (
+            self.enforce_confirmation
+            if self.enforce_confirmation is not None
+            else not settings.auto_approve_actions
+        )
+        needs_confirm = (action.requires_confirmation or action.risk_level == RiskLevel.HIGH) and should_enforce
         if needs_confirm and not ctx.confirmed_by_user:
             prompt = f"Prixy requires your confirmation to execute '{action_name}'."
             logger.warning(f"Action '{action_name}' intercepted: confirmation required.")

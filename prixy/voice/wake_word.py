@@ -69,12 +69,12 @@ class LocalSpectralWakeEngine(WakeWordEngine):
         peak_energy = float(np.max(energies))
         mean_energy = float(np.mean(energies))
 
-        # Check for dynamic syllable rhythm: burst above threshold with distinct pause/taper
-        if peak_energy > self.threshold and peak_energy > (mean_energy * 2.2):
-            # Syllabic cadence check: presence of two distinct pulses in window
+        # Check for dynamic speech rhythm: burst above threshold with contrast over background
+        if peak_energy > self.threshold and peak_energy > (mean_energy * 1.8):
+            # Syllabic cadence check: presence of voice pulse in window
             diffs = np.diff(energies > self.threshold)
             transitions = int(np.sum(diffs))
-            if transitions >= 2:  # Multiple syllables detected
+            if transitions >= 1:  # Syllable activity detected
                 self._last_trigger_time = now
                 self.reset()
                 logger.info(f"Local wake-word detected! (peak_rms={peak_energy:.4f}, transitions={transitions})")

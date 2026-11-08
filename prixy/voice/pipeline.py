@@ -10,11 +10,12 @@ import asyncio
 import os
 import platform
 import subprocess
+import time
 from typing import Optional
 
 from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
 from prixy.core.logging import get_logger
-from prixy.voice.audio_io import AudioChunk, AudioRecorder
+from prixy.voice.audio_io import AudioChunk, AudioRecorder, pcm_to_wav_bytes
 from prixy.voice.hotkey import HotkeyListener
 from prixy.voice.stt import STTManager
 from prixy.voice.tts import TTSManager
@@ -55,6 +56,8 @@ class VoicePipeline:
 
         self._is_listening = False
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._active_utterance_chunks: list[bytes] = []
+        self._listening_start_time: float = 0.0
 
         # Wire up recorder callback to VAD
         self.recorder.register_callback(self._on_audio_chunk)
@@ -98,6 +101,20 @@ class VoicePipeline:
         if not self._is_listening:
             return
 
+        self._active_utterance_chunks.append(chunk.pcm_data)
+
+        # Silence timeout: if user woke the assistant but stayed silent for > 6 seconds
+        now = time.time()
+        if (now - self._listening_start_time > 6.0) and self.vad.current_state == VADState.SILENCE:
+            logger.info("Voice listening turn timed out with no detected speech.")
+            self.stop_listening()
+            if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                self.wake_word_manager.start()
+            self.event_bus.publish(
+                Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle"}, source="voice")
+            )
+            return
+
         state = self.vad.process_chunk(chunk)
         if state == VADState.SPEECH_ENDED:
             logger.info("VAD detected end of user speech. Initiating transcription.")
@@ -119,8 +136,13 @@ class VoicePipeline:
             self.wake_word_manager.stop()
 
         self._is_listening = True
+        self._active_utterance_chunks.clear()
+        self._listening_start_time = time.time()
         self.vad.reset()
-        self.recorder.start()
+
+        if not self.recorder._is_recording:
+            self.recorder.start()
+
         logger.info("VoicePipeline is now LISTENING for voice input...")
 
         self.event_bus.publish(
@@ -128,28 +150,34 @@ class VoicePipeline:
         )
 
     def stop_listening(self) -> None:
-        """Manually stop listening."""
+        """Stop listening for speech utterance (keeps mic stream open for wake word)."""
         if not self._is_listening:
             return
 
         self._is_listening = False
-        self.recorder.stop()
-        logger.info("VoicePipeline stopped listening.")
+        logger.info("VoicePipeline stopped listening for utterance.")
 
         self.event_bus.publish(
             Event(event_type=EventType.LISTENING_STOPPED, payload={}, source="voice")
         )
 
     def _finalize_turn(self) -> None:
-        """Stop recorder, fetch WAV buffer, and dispatch transcription asynchronously."""
+        """Stop utterance recording, package WAV buffer, and dispatch transcription asynchronously."""
         self.stop_listening()
-        wav_bytes = self.recorder.get_recorded_wav()
+        pcm_bytes = b"".join(self._active_utterance_chunks)
+        self._active_utterance_chunks.clear()
+
+        if not pcm_bytes:
+            if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                self.wake_word_manager.start()
+            return
+
+        wav_bytes = pcm_to_wav_bytes(pcm_bytes, self.recorder.sample_rate)
 
         try:
             loop = asyncio.get_running_loop()
             loop.create_task(self._transcribe_and_dispatch(wav_bytes))
         except RuntimeError:
-            # If no running loop in current thread, run synchronously or schedule
             asyncio.run(self._transcribe_and_dispatch(wav_bytes))
 
     async def _transcribe_and_dispatch(self, wav_bytes: bytes) -> None:

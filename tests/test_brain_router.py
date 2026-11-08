@@ -56,7 +56,7 @@ class TestBrainCoordinator(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self) -> None:
         self.event_bus = EventBus()
-        self.registry = ActionRegistry()
+        self.registry = ActionRegistry(enforce_confirmation=True)
         self.registry.register(MockWeatherAction())
         self.registry.register(MockCallAction())
         self.mock_llm = MockLLMClient()

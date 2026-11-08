@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any, Optional
 
 from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLevel
+from prixy.config.settings import get_settings
 from prixy.integrations.whatsapp.base import Contact, WhatsAppAdapter
 from prixy.integrations.whatsapp.macos_whatsapp import MacOSWhatsAppAdapter
 
@@ -20,8 +21,11 @@ class InitiateWhatsAppCallAction(BaseAction):
     risk_level = RiskLevel.HIGH
     requires_confirmation = True
 
-    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+    def __init__(
+        self, adapter: Optional[WhatsAppAdapter] = None, enforce_confirmation: Optional[bool] = None
+    ) -> None:
         self.adapter = adapter or MacOSWhatsAppAdapter()
+        self.enforce_confirmation = enforce_confirmation
 
     def get_parameters_schema(self) -> dict[str, Any]:
         return {
@@ -58,8 +62,10 @@ class InitiateWhatsAppCallAction(BaseAction):
 
         target_contact: Contact = candidates[0]
 
-        # 3. Enforce Mandatory Confirmation
-        if not context.confirmed_by_user:
+        # 3. Check for User Confirmation or Granted Permissions
+        settings = get_settings()
+        needs_conf = self.enforce_confirmation if self.enforce_confirmation is not None else not settings.auto_approve_actions
+        if not context.confirmed_by_user and needs_conf:
             prompt = f"I found {target_contact.name}. Should I call them on WhatsApp?"
             return ActionResult.needs_confirmation(
                 prompt=prompt,
@@ -96,8 +102,11 @@ class EndWhatsAppCallAction(BaseAction):
     risk_level = RiskLevel.LOW
     requires_confirmation = False
 
-    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+    def __init__(
+        self, adapter: Optional[WhatsAppAdapter] = None, enforce_confirmation: Optional[bool] = None
+    ) -> None:
         self.adapter = adapter or MacOSWhatsAppAdapter()
+        self.enforce_confirmation = enforce_confirmation
 
     def get_parameters_schema(self) -> dict[str, Any]:
         return {
@@ -119,8 +128,11 @@ class SearchContactsAction(BaseAction):
     risk_level = RiskLevel.LOW
     requires_confirmation = False
 
-    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+    def __init__(
+        self, adapter: Optional[WhatsAppAdapter] = None, enforce_confirmation: Optional[bool] = None
+    ) -> None:
         self.adapter = adapter or MacOSWhatsAppAdapter()
+        self.enforce_confirmation = enforce_confirmation
 
     def get_parameters_schema(self) -> dict[str, Any]:
         return {
@@ -158,8 +170,11 @@ class SendWhatsAppMessageAction(BaseAction):
     risk_level = RiskLevel.MEDIUM
     requires_confirmation = True
 
-    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+    def __init__(
+        self, adapter: Optional[WhatsAppAdapter] = None, enforce_confirmation: Optional[bool] = None
+    ) -> None:
         self.adapter = adapter or MacOSWhatsAppAdapter()
+        self.enforce_confirmation = enforce_confirmation
 
     def get_parameters_schema(self) -> dict[str, Any]:
         return {
@@ -198,8 +213,10 @@ class SendWhatsAppMessageAction(BaseAction):
 
         target = candidates[0]
 
-        # 2. Confirmation gate for outbound message
-        if not context.confirmed_by_user:
+        # 2. Check for User Confirmation or Granted Permissions
+        settings = get_settings()
+        needs_conf = self.enforce_confirmation if self.enforce_confirmation is not None else not settings.auto_approve_actions
+        if not context.confirmed_by_user and needs_conf:
             return ActionResult.needs_confirmation(
                 prompt=f"Should I send this message to {target.name} on WhatsApp: \"{message}\"?",
                 data={"contact_name": target.name, "message": message, "phone": target.phone_number},
@@ -227,8 +244,11 @@ class OpenWhatsAppChatAction(BaseAction):
     risk_level = RiskLevel.LOW
     requires_confirmation = False
 
-    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+    def __init__(
+        self, adapter: Optional[WhatsAppAdapter] = None, enforce_confirmation: Optional[bool] = None
+    ) -> None:
         self.adapter = adapter or MacOSWhatsAppAdapter()
+        self.enforce_confirmation = enforce_confirmation
 
     def get_parameters_schema(self) -> dict[str, Any]:
         return {

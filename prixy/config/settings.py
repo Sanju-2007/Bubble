@@ -77,6 +77,12 @@ class Settings:
     whatsapp_confirmation_timeout_seconds: int = 30
     memory_enabled: bool = True
 
+    # User Profile & Siri Persona
+    user_name: str = "Sanju"
+    user_details: str = ""
+    siri_mode: bool = True
+    auto_approve_actions: bool = True
+
     def __post_init__(self) -> None:
         """Load values from environment and .env file, and create required directories."""
         # 1. Load from local .env if available
@@ -152,6 +158,16 @@ class Settings:
             self.whatsapp_confirmation_timeout_seconds,
         )
         self.memory_enabled = get_val("PRIXY_MEMORY_ENABLED", self.memory_enabled)
+
+        # User Profile & Siri Persona
+        self.user_name = get_val("USER_NAME", get_val("PRIXY_USER_NAME", self.user_name))
+        self.user_details = get_val("USER_DETAILS", get_val("PRIXY_USER_DETAILS", self.user_details))
+        self.siri_mode = get_val("PRIXY_SIRI_MODE", self.siri_mode)
+        self.auto_approve_actions = get_val("PRIXY_AUTO_APPROVE_ACTIONS", self.auto_approve_actions)
+
+        # Auto-detect Groq STT model
+        if self.openai_base_url and "groq.com" in self.openai_base_url and self.stt_model == "whisper-1":
+            self.stt_model = "whisper-large-v3-turbo"
 
     def set_secure_key(self, key_name: str, secret_value: str) -> bool:
         """Store a secret securely in the OS keychain."""

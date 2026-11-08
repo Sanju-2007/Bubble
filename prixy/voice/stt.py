@@ -39,6 +39,8 @@ class WhisperAPI_STT(STTEngine):
         self.model = model
         self.api_key = api_key or settings.openai_api_key
         self.base_url = base_url or settings.openai_base_url
+        if "groq.com" in (self.base_url or "") and self.model == "whisper-1":
+            self.model = "whisper-large-v3-turbo"
         self._client: Optional[AsyncOpenAI] = None
 
         if self.api_key and HAS_OPENAI:

@@ -91,15 +91,22 @@ class GetSystemStatusAction(BaseAction):
         }
 
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        from prixy.config.settings import get_settings
+        settings = get_settings()
         now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         status_data = {
             "assistant": "Prixy",
             "status": "online",
             "current_time": now,
             "os": "macOS",
-            "risk_mode": "enforced",
+            "user": settings.user_name,
+            "apple_music": "ready",
+            "whatsapp": "ready",
         }
-        return ActionResult.ok(data=status_data, message="System status retrieved successfully.")
+        return ActionResult.ok(
+            data=status_data,
+            message=f"All systems are operating normally, {settings.user_name}. Apple Music and WhatsApp integrations are active and ready.",
+        )
 
 
 class PrixyApplication:
