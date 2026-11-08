@@ -99,3 +99,13 @@ class MusicAdapter(ABC):
         """Play a specific user playlist."""
         pass
 
+    @abstractmethod
+    async def like_current_track(self) -> bool:
+        """Mark the currently playing track as Loved/Liked and add to Library."""
+        pass
+
+    @abstractmethod
+    async def set_playback_mode(self, shuffle: Optional[bool] = None, repeat: Optional[str] = None) -> bool:
+        """Set shuffle (True/False) and repeat ('all', 'one', 'off')."""
+        pass
+

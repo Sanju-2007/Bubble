@@ -228,10 +228,14 @@ class BrainCoordinator:
         if self.voice_pipeline:
             await self.voice_pipeline.speak(text)
 
+        # If waiting on user confirmation in voice mode, immediately listen for their answer (Yes/No)
+        if self._pending_confirmation and self.voice_pipeline:
+            self.voice_pipeline.start_listening(play_chime=False)
+
         self.event_bus.publish(
             Event(
                 event_type=EventType.STATE_CHANGED,
-                payload={"state": "idle"},
+                payload={"state": "listening" if self._pending_confirmation else "idle"},
                 source="brain",
             )
         )

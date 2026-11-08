@@ -43,11 +43,11 @@ class LocalSpectralWakeEngine(WakeWordEngine):
 
     def __init__(self, sensitivity: float = 0.5) -> None:
         self.sensitivity = sensitivity
-        self.threshold = 0.03 * (1.5 - sensitivity)  # Higher sensitivity lowers threshold
+        self.threshold = max(0.008, 0.02 * (1.5 - sensitivity))  # Responsive on MacBook Air M2 mics
         self._energy_history: list[float] = []
-        self._max_history = 30  # ~1 second of audio
+        self._max_history = 35  # ~1.1 seconds of audio
         self._last_trigger_time: float = 0.0
-        self._cooldown_seconds: float = 2.0  # Prevent double-triggers
+        self._cooldown_seconds: float = 1.5  # Prevent rapid double-triggers
 
     def reset(self) -> None:
         self._energy_history.clear()

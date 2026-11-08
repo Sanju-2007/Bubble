@@ -165,3 +165,80 @@ class GetNowPlayingAction(BaseAction):
             logger.error(f"Error fetching current Apple Music track: {e}")
             return ActionResult.fail(error=f"Could not retrieve track info: {e}")
 
+
+class LikeMusicAction(BaseAction):
+    """Mark the currently playing song as Loved / Liked on Apple Music."""
+
+    name = "like_music"
+    description = "Love or like the currently playing song on Apple Music, saving it to favorites."
+    risk_level = RiskLevel.LOW
+    requires_confirmation = False
+
+    def __init__(self, adapter: Optional[MusicAdapter] = None) -> None:
+        self.adapter = adapter or MacOSAppleMusicAdapter()
+
+    def get_parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        }
+
+    async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        try:
+            success = await self.adapter.like_current_track()
+            track = await self.adapter.get_current_track()
+            name = f"'{track.title}'" if track and track.title != "Unknown Title" else "the current song"
+            if success:
+                return ActionResult.ok(message=f"Marked {name} as Loved in Apple Music.")
+            return ActionResult.fail(error="Could not mark track as Loved. Ensure a track is playing.")
+        except Exception as e:
+            return ActionResult.fail(error=f"Error liking song: {e}")
+
+
+class SetMusicPlaybackModeAction(BaseAction):
+    """Configure shuffle or repeat modes in Apple Music."""
+
+    name = "set_music_mode"
+    description = "Control shuffle (on/off) and repeat (all/one/off) modes in Apple Music."
+    risk_level = RiskLevel.LOW
+    requires_confirmation = False
+
+    def __init__(self, adapter: Optional[MusicAdapter] = None) -> None:
+        self.adapter = adapter or MacOSAppleMusicAdapter()
+
+    def get_parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "shuffle": {
+                    "type": "boolean",
+                    "description": "True to enable shuffle, False to disable.",
+                },
+                "repeat": {
+                    "type": "string",
+                    "enum": ["all", "one", "off"],
+                    "description": "Repeat mode: 'all' to repeat queue, 'one' to repeat current track, 'off' to disable repeat.",
+                },
+            },
+            "required": [],
+        }
+
+    async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        shuffle = params.get("shuffle")
+        repeat = params.get("repeat")
+
+        try:
+            success = await self.adapter.set_playback_mode(shuffle=shuffle, repeat=repeat)
+            msg_parts = []
+            if shuffle is not None:
+                msg_parts.append(f"shuffle {'on' if shuffle else 'off'}")
+            if repeat is not None:
+                msg_parts.append(f"repeat {repeat}")
+            status_str = " and ".join(msg_parts) or "mode updated"
+            if success:
+                return ActionResult.ok(message=f"Apple Music {status_str}.")
+            return ActionResult.fail(error="Failed to update playback mode.")
+        except Exception as e:
+            return ActionResult.fail(error=f"Error setting playback mode: {e}")
+

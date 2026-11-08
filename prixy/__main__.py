@@ -42,9 +42,32 @@ def parse_arguments() -> argparse.Namespace:
         "--test-audio", action="store_true", help="Run microphone and speech synthesis audio hardware diagnostics."
     )
     parser.add_argument(
+        "--voice", "--siri", action="store_true", help="Run Prixy as a hands-free background voice assistant (like Siri), activating on 'Hey Prixy'."
+    )
+    parser.add_argument(
         "--no-gui", action="store_true", help="Run headless (no desktop window)."
     )
     return parser.parse_args()
+
+
+async def run_voice_assistant() -> int:
+    """Run Prixy in hands-free voice assistant mode (like Siri / Google Assistant)."""
+    app = PrixyApplication(enable_voice=True)
+    await app.start()
+    print("\n" + "=" * 65)
+    print("   🔮  Prixy Hands-Free Voice Assistant (Siri / Google Mode)")
+    print("=" * 65)
+    print("• Wake Command: Say \"Hey Prixy\" to activate")
+    print("• Hotkey:       ⌘ + Shift + Space")
+    print("• Apple Music:  'Play Starboy', 'Pause', 'Shuffle', 'Like this song'")
+    print("• WhatsApp:     'Call Rahul', 'Send a WhatsApp message to Mom'")
+    print("• State:        Running silently in background... (Press Ctrl+C to quit)")
+    print("=" * 65 + "\n")
+    try:
+        await app.run_until_interrupted()
+    except (KeyboardInterrupt, SystemExit):
+        await app.stop()
+    return 0
 
 
 async def run_interactive() -> int:
@@ -213,6 +236,13 @@ def run_gui() -> int:
 def main() -> None:
     """CLI entry point for Prixy."""
     args = parse_arguments()
+
+    if args.voice:
+        try:
+            sys.exit(asyncio.run(run_voice_assistant()))
+        except Exception as e:
+            print(f"Voice assistant error: {e}", file=sys.stderr)
+            sys.exit(1)
 
     if args.interactive:
         try:

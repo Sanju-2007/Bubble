@@ -57,3 +57,13 @@ class WhatsAppAdapter(ABC):
         """Terminate the active voice call."""
         pass
 
+    @abstractmethod
+    async def send_message(self, contact: Contact, message: str) -> bool:
+        """Send a WhatsApp text message to the specified contact."""
+        pass
+
+    @abstractmethod
+    async def open_chat(self, contact: Contact) -> bool:
+        """Open WhatsApp chat with the specified contact."""
+        pass
+

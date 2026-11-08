@@ -7,6 +7,9 @@ and interruptible TTS synthesis across the system Event Bus.
 from __future__ import annotations
 
 import asyncio
+import os
+import platform
+import subprocess
 from typing import Optional
 
 from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
@@ -60,15 +63,30 @@ class VoicePipeline:
         self.event_bus.subscribe(EventType.LISTENING_STARTED, self._handle_listening_started)
         self.event_bus.subscribe(EventType.SPEAKING_INTERRUPTED, self._handle_speaking_interrupted)
 
+    def _play_wake_chime(self) -> None:
+        """Play immediate activation sound on macOS when wake word triggers."""
+        if platform.system() == "Darwin":
+            try:
+                sound_path = "/System/Library/Sounds/Tink.aiff"
+                if not os.path.exists(sound_path):
+                    sound_path = "/System/Library/Sounds/Ping.aiff"
+                subprocess.Popen(
+                    ["afplay", sound_path],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            except Exception:
+                pass
+
     def _on_hotkey_activated(self) -> None:
         """Triggered from background hotkey thread."""
         logger.info("VoicePipeline received hotkey activation signal.")
-        self.start_listening()
+        self.start_listening(play_chime=True)
 
     def _handle_listening_started(self, event: Event) -> None:
         """Handle listening request from EventBus."""
         if not self._is_listening:
-            self.start_listening()
+            self.start_listening(play_chime=event.source == "wake_word")
 
     def _handle_speaking_interrupted(self, event: Event) -> None:
         """Handle speech interruption."""
@@ -85,10 +103,13 @@ class VoicePipeline:
             logger.info("VAD detected end of user speech. Initiating transcription.")
             self._finalize_turn()
 
-    def start_listening(self) -> None:
+    def start_listening(self, play_chime: bool = False) -> None:
         """Begin listening for user voice command."""
         if self._is_listening:
             return
+
+        if play_chime:
+            self._play_wake_chime()
 
         # Interrupt any speech in progress
         self.tts.stop()

@@ -6,6 +6,7 @@ import asyncio
 import os
 import platform
 import re
+import urllib.parse
 from typing import Optional
 
 from prixy.core.logging import get_logger
@@ -146,4 +147,61 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
         """
         await self._run_applescript(applescript)
         return True
+
+    async def open_chat(self, contact: Contact) -> bool:
+        """Open WhatsApp chat with a contact."""
+        logger.info(f"Opening WhatsApp chat with: {contact.display_name()}")
+        if self.mock_mode:
+            logger.info(f"[MOCK] WhatsApp chat opened for {contact.name}.")
+            return True
+
+        phone = re.sub(r"[^\d+]", "", contact.phone_number or "")
+        if not phone:
+            return False
+
+        url = f"whatsapp://send?phone={phone}"
+        try:
+            proc = await asyncio.create_subprocess_exec("open", url)
+            await proc.wait()
+            return True
+        except Exception as e:
+            logger.error(f"Failed to open WhatsApp chat: {e}")
+            return False
+
+    async def send_message(self, contact: Contact, message: str) -> bool:
+        """Send a WhatsApp text message to a contact."""
+        logger.info(f"Sending WhatsApp message to {contact.display_name()}: \"{message[:40]}...\"")
+        if self.mock_mode:
+            logger.info(f"[MOCK] WhatsApp message sent to {contact.name}: \"{message}\"")
+            return True
+
+        phone = re.sub(r"[^\d+]", "", contact.phone_number or "")
+        if not phone:
+            return False
+
+        encoded_text = urllib.parse.quote(message)
+        url = f"whatsapp://send?phone={phone}&text={encoded_text}"
+
+        try:
+            # 1. Open WhatsApp chat with pre-populated text
+            proc = await asyncio.create_subprocess_exec("open", url)
+            await proc.wait()
+            await asyncio.sleep(0.8)  # Allow UI to open and populate message
+
+            # 2. Press Return to send the message
+            applescript = """
+            tell application "System Events"
+                tell process "WhatsApp"
+                    set frontmost to true
+                    delay 0.3
+                    key code 36 -- Return key
+                    return "ok"
+                end tell
+            end tell
+            """
+            result = await self._run_applescript(applescript)
+            return result == "ok"
+        except Exception as e:
+            logger.error(f"Failed to send WhatsApp message: {e}")
+            return False
 

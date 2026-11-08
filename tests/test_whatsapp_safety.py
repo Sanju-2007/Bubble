@@ -8,7 +8,9 @@ from prixy.actions.base import ActionContext
 from prixy.integrations.whatsapp.actions import (
     EndWhatsAppCallAction,
     InitiateWhatsAppCallAction,
+    OpenWhatsAppChatAction,
     SearchContactsAction,
+    SendWhatsAppMessageAction,
 )
 from prixy.integrations.whatsapp.base import Contact
 from prixy.integrations.whatsapp.contacts import ContactBookManager
@@ -35,6 +37,8 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         self.call_action = InitiateWhatsAppCallAction(self.adapter)
         self.end_action = EndWhatsAppCallAction(self.adapter)
         self.search_action = SearchContactsAction(self.adapter)
+        self.send_msg_action = SendWhatsAppMessageAction(self.adapter)
+        self.open_chat_action = OpenWhatsAppChatAction(self.adapter)
 
     async def asyncTearDown(self) -> None:
         self.temp_dir.cleanup()
@@ -89,6 +93,56 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res.success)
         self.assertEqual(len(res.data), 1)
         self.assertEqual(res.data[0]["name"], "Alice Wonderland")
+
+    async def test_send_message_unconfirmed_requires_confirmation(self) -> None:
+        ctx = ActionContext(confirmed_by_user=False)
+        res = await self.send_msg_action.execute(
+            {"contact_name": "Alice Wonderland", "message": "Hey Alice, see you at 5!"}, ctx
+        )
+        self.assertFalse(res.success)
+        self.assertTrue(res.requires_confirmation)
+        self.assertIn("Should I send this message to Alice Wonderland", res.confirmation_prompt)
+        self.assertIn("Hey Alice, see you at 5!", res.confirmation_prompt)
+        self.assertEqual(res.metadata["bound_contact"], "Alice Wonderland")
+
+    async def test_send_message_confirmed_succeeds(self) -> None:
+        ctx = ActionContext(confirmed_by_user=True)
+        res = await self.send_msg_action.execute(
+            {"contact_name": "Alice Wonderland", "message": "Confirmed message content"}, ctx
+        )
+        self.assertTrue(res.success)
+        self.assertFalse(res.requires_confirmation)
+        self.assertIn("Sent WhatsApp message to Alice Wonderland", res.message)
+
+    async def test_send_message_ambiguous_contact(self) -> None:
+        ctx = ActionContext(confirmed_by_user=False)
+        res = await self.send_msg_action.execute(
+            {"contact_name": "Rahul", "message": "Hi Rahul"}, ctx
+        )
+        self.assertFalse(res.success)
+        self.assertEqual(res.error, "Ambiguous contact query.")
+        self.assertIn("Rahul Sharma", res.message)
+        self.assertIn("Rahul Verma", res.message)
+
+    async def test_send_message_nonexistent_contact(self) -> None:
+        ctx = ActionContext(confirmed_by_user=False)
+        res = await self.send_msg_action.execute(
+            {"contact_name": "Ghost Contact", "message": "Boo"}, ctx
+        )
+        self.assertFalse(res.success)
+        self.assertIn("No contact found", res.error)
+
+    async def test_open_whatsapp_chat(self) -> None:
+        ctx = ActionContext()
+        # With specific contact
+        res = await self.open_chat_action.execute({"contact_name": "Alice Wonderland"}, ctx)
+        self.assertTrue(res.success)
+        self.assertIn("Opened WhatsApp chat with Alice Wonderland", res.message)
+
+        # Without contact (launch WhatsApp app)
+        res_app = await self.open_chat_action.execute({}, ctx)
+        self.assertTrue(res_app.success)
+        self.assertEqual(res_app.message, "Opened WhatsApp.")
 
 
 if __name__ == "__main__":

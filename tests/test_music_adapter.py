@@ -5,8 +5,10 @@ import unittest
 from prixy.actions.base import ActionContext
 from prixy.integrations.music.actions import (
     GetNowPlayingAction,
+    LikeMusicAction,
     MusicControlAction,
     PlayMusicAction,
+    SetMusicPlaybackModeAction,
 )
 from prixy.integrations.music.base import PlaybackState
 from prixy.integrations.music.macos_music import MacOSAppleMusicAdapter
@@ -20,6 +22,8 @@ class TestAppleMusicAdapter(unittest.IsolatedAsyncioTestCase):
         self.play_action = PlayMusicAction(self.adapter)
         self.control_action = MusicControlAction(self.adapter)
         self.now_playing_action = GetNowPlayingAction(self.adapter)
+        self.like_action = LikeMusicAction(self.adapter)
+        self.mode_action = SetMusicPlaybackModeAction(self.adapter)
 
     async def test_playback_controls(self) -> None:
         # 1. Pause
@@ -90,6 +94,31 @@ class TestAppleMusicAdapter(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res.success)
         self.assertIn("Starboy", res.message)
         self.assertEqual(res.data["artist"], "The Weeknd")
+
+    async def test_like_music_action(self) -> None:
+        ctx = ActionContext()
+        res = await self.like_action.execute({}, ctx)
+        self.assertTrue(res.success)
+        self.assertIn("Loved", res.message)
+
+    async def test_set_playback_mode_shuffle_and_repeat(self) -> None:
+        ctx = ActionContext()
+        # Shuffle on, repeat all
+        res = await self.mode_action.execute({"shuffle": True, "repeat": "all"}, ctx)
+        self.assertTrue(res.success)
+        self.assertIn("shuffle on", res.message)
+        self.assertIn("repeat all", res.message)
+
+        # Shuffle off, repeat one
+        res2 = await self.mode_action.execute({"shuffle": False, "repeat": "one"}, ctx)
+        self.assertTrue(res2.success)
+        self.assertIn("shuffle off", res2.message)
+        self.assertIn("repeat one", res2.message)
+
+        # Repeat off only
+        res3 = await self.mode_action.execute({"repeat": "off"}, ctx)
+        self.assertTrue(res3.success)
+        self.assertIn("repeat off", res3.message)
 
 
 if __name__ == "__main__":

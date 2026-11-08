@@ -146,3 +146,129 @@ class SearchContactsAction(BaseAction):
             message=f"Found {len(contacts)} contact(s): {', '.join([c.display_name() for c in contacts])}.",
         )
 
+
+class SendWhatsAppMessageAction(BaseAction):
+    """Send a WhatsApp text message to an approved contact."""
+
+    name = "send_whatsapp_message"
+    description = (
+        "Send a text message to a contact on WhatsApp. "
+        "Requires recipient contact name and the message text."
+    )
+    risk_level = RiskLevel.MEDIUM
+    requires_confirmation = True
+
+    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+        self.adapter = adapter or MacOSWhatsAppAdapter()
+
+    def get_parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "contact_name": {
+                    "type": "string",
+                    "description": "Name of the contact to send the WhatsApp message to.",
+                },
+                "message": {
+                    "type": "string",
+                    "description": "The exact text message content to send.",
+                },
+            },
+            "required": ["contact_name", "message"],
+        }
+
+    async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        contact_name = params["contact_name"].strip()
+        message = params["message"].strip()
+
+        # 1. Resolve recipient
+        candidates = await self.adapter.resolve_contact(contact_name)
+        if not candidates:
+            return ActionResult.fail(
+                error=f"No contact found matching '{contact_name}'.",
+                message=f"I couldn't find '{contact_name}' in your contacts to message.",
+            )
+
+        if len(candidates) > 1:
+            names = [c.display_name() for c in candidates]
+            return ActionResult.fail(
+                error="Ambiguous contact query.",
+                message=f"I found {len(candidates)} contacts matching '{contact_name}': {', '.join(names)}. Which one should I message?",
+            )
+
+        target = candidates[0]
+
+        # 2. Confirmation gate for outbound message
+        if not context.confirmed_by_user:
+            return ActionResult.needs_confirmation(
+                prompt=f"Should I send this message to {target.name} on WhatsApp: \"{message}\"?",
+                data={"contact_name": target.name, "message": message, "phone": target.phone_number},
+                metadata={"bound_contact": target.name},
+            )
+
+        # 3. Verified approved: dispatch message
+        success = await self.adapter.send_message(target, message)
+        if success:
+            return ActionResult.ok(
+                data={"contact": target.name, "message": message},
+                message=f"Sent WhatsApp message to {target.name}: \"{message}\"",
+            )
+        return ActionResult.fail(
+            error="Failed to send WhatsApp message.",
+            message=f"I couldn't send the message to {target.name} in WhatsApp. Please check that WhatsApp is running.",
+        )
+
+
+class OpenWhatsAppChatAction(BaseAction):
+    """Open WhatsApp conversation with a contact or launch WhatsApp."""
+
+    name = "open_whatsapp_chat"
+    description = "Open the WhatsApp chat conversation with a specific contact, or launch the WhatsApp app."
+    risk_level = RiskLevel.LOW
+    requires_confirmation = False
+
+    def __init__(self, adapter: Optional[WhatsAppAdapter] = None) -> None:
+        self.adapter = adapter or MacOSWhatsAppAdapter()
+
+    def get_parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "contact_name": {
+                    "type": "string",
+                    "description": "Optional name of the contact whose chat to open.",
+                }
+            },
+            "required": [],
+        }
+
+    async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        import asyncio
+        contact_name = params.get("contact_name", "").strip()
+
+        if not contact_name:
+            if getattr(self.adapter, "mock_mode", False):
+                return ActionResult.ok(message="Opened WhatsApp.")
+            try:
+                proc = await asyncio.create_subprocess_exec("open", "-a", "WhatsApp")
+                await proc.wait()
+                return ActionResult.ok(message="Opened WhatsApp.")
+            except Exception as e:
+                return ActionResult.fail(error=f"Could not open WhatsApp: {e}")
+
+        candidates = await self.adapter.resolve_contact(contact_name)
+        if not candidates:
+            return ActionResult.fail(
+                error=f"Contact '{contact_name}' not found.",
+                message=f"I couldn't find '{contact_name}' in your contacts.",
+            )
+
+        target = candidates[0]
+        success = await self.adapter.open_chat(target)
+        if success:
+            return ActionResult.ok(
+                data={"contact": target.name},
+                message=f"Opened WhatsApp chat with {target.name}.",
+            )
+        return ActionResult.fail(error="Failed to open WhatsApp chat.")
+

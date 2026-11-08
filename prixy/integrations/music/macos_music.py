@@ -211,3 +211,59 @@ class MacOSAppleMusicAdapter(MusicAdapter):
         await self.play()
         return True
 
+    async def like_current_track(self) -> bool:
+        """Mark the currently playing track as Loved in Apple Music."""
+        if self.mock_mode:
+            logger.info("[MOCK] Current track marked as loved.")
+            return True
+
+        script = """
+        tell application "Music"
+            try
+                set loved of current track to true
+                return "ok"
+            on error
+                return "fail"
+            end try
+        end tell
+        """
+        res = await self._run_applescript(script)
+        return res == "ok"
+
+    async def set_playback_mode(self, shuffle: Optional[bool] = None, repeat: Optional[str] = None) -> bool:
+        """Control shuffle and repeat states in Apple Music."""
+        if self.mock_mode:
+            logger.info(f"[MOCK] Playback mode set: shuffle={shuffle}, repeat={repeat}")
+            return True
+
+        commands: list[str] = []
+        if shuffle is not None:
+            shuf_val = "true" if shuffle else "false"
+            commands.append(f"set shuffle enabled to {shuf_val}")
+
+        if repeat is not None:
+            rep_lower = repeat.lower()
+            if rep_lower in ("one", "single", "track"):
+                commands.append("set song repeat to one")
+            elif rep_lower in ("all", "on", "yes", "playlist"):
+                commands.append("set song repeat to all")
+            elif rep_lower in ("off", "none", "no"):
+                commands.append("set song repeat to off")
+
+        if not commands:
+            return True
+
+        joined_cmds = "\n            ".join(commands)
+        script = f"""
+        tell application "Music"
+            try
+                {joined_cmds}
+                return "ok"
+            on error
+                return "fail"
+            end try
+        end tell
+        """
+        res = await self._run_applescript(script)
+        return res == "ok"
+

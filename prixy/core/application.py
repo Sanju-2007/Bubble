@@ -15,15 +15,19 @@ from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
 from prixy.core.logging import get_logger, setup_logging
 from prixy.integrations.music import (
     GetNowPlayingAction,
+    LikeMusicAction,
     MacOSAppleMusicAdapter,
     MusicControlAction,
     PlayMusicAction,
+    SetMusicPlaybackModeAction,
 )
 from prixy.integrations.whatsapp import (
     EndWhatsAppCallAction,
     InitiateWhatsAppCallAction,
     MacOSWhatsAppAdapter,
+    OpenWhatsAppChatAction,
     SearchContactsAction,
+    SendWhatsAppMessageAction,
 )
 from prixy.memory import (
     ForgetMemoryAction,
@@ -140,12 +144,16 @@ class PrixyApplication:
         self.action_registry.register(PlayMusicAction(music_adapter))
         self.action_registry.register(MusicControlAction(music_adapter))
         self.action_registry.register(GetNowPlayingAction(music_adapter))
+        self.action_registry.register(LikeMusicAction(music_adapter))
+        self.action_registry.register(SetMusicPlaybackModeAction(music_adapter))
 
-        # WhatsApp Calling Integration
+        # WhatsApp Integration
         whatsapp_adapter = MacOSWhatsAppAdapter()
         self.action_registry.register(InitiateWhatsAppCallAction(whatsapp_adapter))
         self.action_registry.register(EndWhatsAppCallAction(whatsapp_adapter))
         self.action_registry.register(SearchContactsAction(whatsapp_adapter))
+        self.action_registry.register(SendWhatsAppMessageAction(whatsapp_adapter))
+        self.action_registry.register(OpenWhatsAppChatAction(whatsapp_adapter))
 
         # Personal Memory Integration
         self.action_registry.register(RememberFactAction(self.memory))
