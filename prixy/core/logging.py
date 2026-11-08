@@ -113,3 +113,4 @@ def get_logger(name: str) -> logging.Logger:
     if name == "prixy":
         return logging.getLogger("prixy")
     return logging.getLogger(f"prixy.{name}")
+

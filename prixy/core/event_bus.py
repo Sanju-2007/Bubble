@@ -113,21 +113,22 @@ class EventBus:
                 logger.error(f"Error executing listener {listener} for event '{key}': {e}", exc_info=True)
 
     def publish(self, event: Event) -> None:
-        """Dispatch an event synchronously or schedule it onto the active running loop."""
+        """Dispatch an event synchronously to sync listeners and schedule async listeners."""
+        key = event.event_type.value if isinstance(event.event_type, EventType) else str(event.event_type)
+        listeners = list(self._subscribers.get(key, []))
         loop = self._get_loop()
-        if loop and loop.is_running():
-            asyncio.create_task(self.publish_async(event))
-        else:
-            # Fallback for synchronous contexts
-            key = event.event_type.value if isinstance(event.event_type, EventType) else str(event.event_type)
-            for listener in list(self._subscribers.get(key, [])):
-                try:
-                    if not inspect.iscoroutinefunction(listener):
-                        listener(event)
+
+        for listener in listeners:
+            try:
+                if inspect.iscoroutinefunction(listener):
+                    if loop and loop.is_running():
+                        loop.create_task(listener(event))
                     else:
                         asyncio.run(listener(event))
-                except Exception as e:
-                    logger.error(f"Error executing sync listener {listener} for event '{key}': {e}")
+                else:
+                    listener(event)
+            except Exception as e:
+                logger.error(f"Error executing listener {listener} for event '{key}': {e}", exc_info=True)
 
 
 _global_event_bus: EventBus | None = None
@@ -139,3 +140,4 @@ def get_event_bus() -> EventBus:
     if _global_event_bus is None:
         _global_event_bus = EventBus()
     return _global_event_bus
+

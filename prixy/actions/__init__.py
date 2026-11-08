@@ -16,3 +16,4 @@ __all__ = [
     "ActionRegistry",
     "get_action_registry",
 ]
+

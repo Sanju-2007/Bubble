@@ -111,3 +111,4 @@ class BaseAction(ABC):
                 "parameters": self.get_parameters_schema(),
             },
         }
+

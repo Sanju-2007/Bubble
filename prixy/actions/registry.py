@@ -140,3 +140,4 @@ def get_action_registry() -> ActionRegistry:
     if _global_registry is None:
         _global_registry = ActionRegistry()
     return _global_registry
+

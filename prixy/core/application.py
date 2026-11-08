@@ -12,8 +12,39 @@ from prixy.actions.registry import ActionRegistry, get_action_registry
 from prixy.config.settings import Settings, get_settings
 from prixy.core.event_bus import Event, EventBus, EventType, get_event_bus
 from prixy.core.logging import get_logger, setup_logging
+from prixy.voice.pipeline import VoicePipeline
 
 logger = get_logger("application")
+
+
+class SpeakTextAction(BaseAction):
+    """Tool allowing Prixy to speak out loud."""
+
+    name = "speak_text"
+    description = "Speak text aloud to the user using natural speech synthesis."
+    risk_level = RiskLevel.LOW
+    requires_confirmation = False
+
+    def __init__(self, voice_pipeline: Optional[VoicePipeline] = None) -> None:
+        self.voice_pipeline = voice_pipeline
+
+    def get_parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "text": {
+                    "type": "string",
+                    "description": "Text to synthesize and speak.",
+                }
+            },
+            "required": ["text"],
+        }
+
+    async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        text = params["text"]
+        if self.voice_pipeline:
+            await self.voice_pipeline.speak(text)
+        return ActionResult.ok(data={"spoken": text}, message="Speech synthesis initiated.")
 
 
 class GetSystemStatusAction(BaseAction):
@@ -51,17 +82,23 @@ class GetSystemStatusAction(BaseAction):
 class PrixyApplication:
     """Master controller managing the lifecycle of the Prixy AI assistant."""
 
-    def __init__(self, settings: Optional[Settings] = None) -> None:
+    def __init__(self, settings: Optional[Settings] = None, enable_voice: bool = True) -> None:
         self.settings = settings or get_settings()
         self.logger = setup_logging(self.settings.log_level)
         self.event_bus: EventBus = get_event_bus()
         self.action_registry: ActionRegistry = get_action_registry()
+        self.enable_voice = enable_voice
+        self.voice_pipeline: Optional[VoicePipeline] = None
+        if self.enable_voice:
+            self.voice_pipeline = VoicePipeline(event_bus=self.event_bus)
+
         self._is_running: bool = False
         self._shutdown_event = asyncio.Event()
 
     def register_builtin_actions(self) -> None:
         """Register default low-risk diagnostics actions."""
         self.action_registry.register(GetSystemStatusAction())
+        self.action_registry.register(SpeakTextAction(self.voice_pipeline))
 
     async def start(self) -> None:
         """Start the application and its background workers."""
@@ -78,6 +115,9 @@ class PrixyApplication:
         self.logger.info(f"Data Directory: {self.settings.data_dir}")
 
         self.register_builtin_actions()
+
+        if self.voice_pipeline:
+            self.voice_pipeline.start()
 
         # Emit system startup event
         self.event_bus.publish(
@@ -96,6 +136,9 @@ class PrixyApplication:
         self.logger.info("Shutting down Prixy gracefully...")
         self._is_running = False
         self._shutdown_event.set()
+
+        if self.voice_pipeline:
+            self.voice_pipeline.stop()
 
         self.event_bus.publish(
             Event(
@@ -122,3 +165,4 @@ class PrixyApplication:
                 pass  # Signals not fully supported on some non-Unix platforms
 
         await self._shutdown_event.wait()
+
