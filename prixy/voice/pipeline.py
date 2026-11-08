@@ -7,6 +7,7 @@ and interruptible TTS synthesis across the system Event Bus.
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 import os
 import platform
 import subprocess
@@ -63,6 +64,7 @@ class VoicePipeline:
             pass
 
         self._active_utterance_chunks: list[bytes] = []
+        self._preroll_buffer: deque[bytes] = deque(maxlen=28)
         self._listening_start_time: float = 0.0
 
         # Wire up recorder callback to VAD
@@ -127,6 +129,7 @@ class VoicePipeline:
     def _on_audio_chunk(self, chunk: AudioChunk) -> None:
         """Process real-time audio chunk through VAD."""
         if not self._is_listening:
+            self._preroll_buffer.append(chunk.pcm_data)
             return
 
         self._active_utterance_chunks.append(chunk.pcm_data)
@@ -164,7 +167,9 @@ class VoicePipeline:
             self.wake_word_manager.stop()
 
         self._is_listening = True
-        self._active_utterance_chunks.clear()
+        # Prepend recent pre-roll buffer so words spoken with wake-word aren't clipped
+        self._active_utterance_chunks = list(self._preroll_buffer)
+        self._preroll_buffer.clear()
         self._listening_start_time = time.time()
         self.vad.reset()
 
@@ -222,7 +227,7 @@ class VoicePipeline:
             transcript = await self.stt.transcribe(wav_bytes)
             if transcript and transcript.strip():
                 logger.info(f"User voice command: \"{transcript}\"")
-                self.event_bus.publish(
+                await self.event_bus.publish_async(
                     Event(
                         event_type=EventType.SPEECH_TRANSCRIBED,
                         payload={"text": transcript},

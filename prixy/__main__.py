@@ -71,6 +71,7 @@ async def run_voice_assistant() -> int:
     print("• Apple Music:  'Play Starboy', 'Pause', 'Shuffle', 'Like this song'")
     print("• WhatsApp:     'Call Rahul', 'Send a WhatsApp message to Mom'")
     print(f"• User Profile: {name} (Hands-Free Permissions: {'GRANTED' if settings.auto_approve_actions else 'RESTRICTED'})")
+    print("• Keyboard:     Press [Enter] in this terminal anytime to speak directly")
     print("• State:        Listening in background... (Press Ctrl+C to quit)")
     print("=" * 65 + "\n")
 
@@ -81,9 +82,25 @@ async def run_voice_assistant() -> int:
     except Exception:
         pass
 
+    async def _stdin_enter_listener() -> None:
+        loop = asyncio.get_running_loop()
+        while True:
+            try:
+                line = await loop.run_in_executor(None, sys.stdin.readline)
+                if not line:
+                    break
+                if app.voice_pipeline and not app.voice_pipeline._is_listening:
+                    print("\n🎤 [Listening...] Speak your command now:")
+                    app.voice_pipeline.start_listening(play_chime=True)
+            except Exception:
+                break
+
+    input_task = asyncio.create_task(_stdin_enter_listener())
+
     try:
         await app.run_until_interrupted()
     except (KeyboardInterrupt, SystemExit):
+        input_task.cancel()
         await app.stop()
     return 0
 
@@ -278,6 +295,12 @@ async def run_interactive() -> int:
                 break
             response = await app.process_user_text(user_input)
             print(f"\nPrixy: {response}\n")
+            try:
+                from prixy.voice.tts import MacOSSynthesisTTS
+                tts = MacOSSynthesisTTS()
+                await tts.speak(response)
+            except Exception:
+                pass
     except (KeyboardInterrupt, SystemExit):
         print("\nSession ended.")
     finally:
