@@ -183,7 +183,7 @@ def run_setup() -> int:
         pass
 
     print("\n🚀 You can now start hands-free voice mode anytime by running:")
-    print("   python -m prixy --voice\n")
+    print("   ./run.sh --voice\n")
     return 0
 
 

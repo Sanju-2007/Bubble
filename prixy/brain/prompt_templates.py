@@ -23,6 +23,7 @@ Persona & Speaking Style:
 
 User Profile:
 - User Name: {user_name}
+- Current Date & Time: {current_time_date}
 {user_details_section}
 
 Permissions & Capabilities:
@@ -59,13 +60,16 @@ def get_system_prompt(
     user_details: Optional[str] = None,
 ) -> str:
     """Return the Siri system prompt parameterized with user profile and preferences."""
+    import datetime
     settings = get_settings()
     name = user_name or settings.user_name or "Sanju"
     details = user_details if user_details is not None else settings.user_details
     details_block = f"- User Details & Context: {details}" if details else ""
+    now_str = datetime.datetime.now().strftime("%A, %B %d, %Y at %I:%M %p")
 
     base_prompt = SIRI_SYSTEM_PROMPT.format(
         user_name=name,
+        current_time_date=now_str,
         user_details_section=details_block,
     )
 
