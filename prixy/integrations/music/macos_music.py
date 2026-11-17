@@ -63,13 +63,15 @@ class MacOSAppleMusicAdapter(MusicAdapter):
         if self.mock_mode:
             self._mock_track.playback_state = PlaybackState.PLAYING
             return True
-        return await self._run_applescript(f'tell application "Music" to play\nreturn "ok"') == "ok"
+        script = 'tell application "Music"\nactivate\nplay\nreturn "ok"\nend tell'
+        return await self._run_applescript(script) == "ok"
 
     async def pause(self) -> bool:
         if self.mock_mode:
             self._mock_track.playback_state = PlaybackState.PAUSED
             return True
-        return await self._run_applescript(f'tell application "Music" to pause\nreturn "ok"') == "ok"
+        script = 'tell application "Music"\nif not running then\nreturn "ok"\nend if\npause\nreturn "ok"\nend tell'
+        return await self._run_applescript(script) == "ok"
 
     async def toggle_play_pause(self) -> bool:
         if self.mock_mode:
@@ -78,26 +80,30 @@ class MacOSAppleMusicAdapter(MusicAdapter):
             else:
                 self._mock_track.playback_state = PlaybackState.PLAYING
             return True
-        return await self._run_applescript(f'tell application "Music" to playpause\nreturn "ok"') == "ok"
+        script = 'tell application "Music"\nplaypause\nreturn "ok"\nend tell'
+        return await self._run_applescript(script) == "ok"
 
     async def next_track(self) -> bool:
         if self.mock_mode:
             self._mock_track.title = "Next Song"
             return True
-        return await self._run_applescript(f'tell application "Music" to next track\nreturn "ok"') == "ok"
+        script = 'tell application "Music"\nnext track\nreturn "ok"\nend tell'
+        return await self._run_applescript(script) == "ok"
 
     async def previous_track(self) -> bool:
         if self.mock_mode:
             self._mock_track.title = "Previous Song"
             return True
-        return await self._run_applescript(f'tell application "Music" to previous track\nreturn "ok"') == "ok"
+        script = 'tell application "Music"\nprevious track\nreturn "ok"\nend tell'
+        return await self._run_applescript(script) == "ok"
 
     async def set_volume(self, volume: int) -> bool:
         clamped = max(0, min(100, volume))
         if self.mock_mode:
             self._mock_track.volume = clamped
             return True
-        return await self._run_applescript(f'tell application "Music" to set sound volume to {clamped}\nreturn "ok"') == "ok"
+        script = f'tell application "Music"\nset sound volume to {clamped}\nreturn "ok"\nend tell'
+        return await self._run_applescript(script) == "ok"
 
     async def get_current_track(self) -> Optional[TrackInfo]:
         if self.mock_mode:
