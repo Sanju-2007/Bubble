@@ -126,19 +126,21 @@ class MacOSSpeech_STT(STTEngine):
             self._binary_path = binary_path
         else:
             self._binary_path = Path(__file__).resolve().parent / "native" / "transcribe"
+        self._compilation_attempted = False
 
     def is_available(self) -> bool:
         """Check whether the native macOS speech recognition binary is available."""
         if platform.system() != "Darwin":
             return False
-        if not self._binary_path.exists():
+        if not self._binary_path.exists() and not self._compilation_attempted:
+            self._compilation_attempted = True
             # Attempt self-compilation from Swift source if swiftc is present
             swift_src = self._binary_path.parent / "transcribe.swift"
             if swift_src.exists():
                 try:
                     import subprocess
                     os.makedirs("/tmp/clang-cache", exist_ok=True)
-                    subprocess.run(
+                    proc = subprocess.run(
                         [
                             "swiftc",
                             "-module-cache-path",
@@ -149,14 +151,24 @@ class MacOSSpeech_STT(STTEngine):
                             "-o",
                             str(self._binary_path),
                         ],
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
+                        capture_output=True,
+                        text=True,
+                        timeout=12.0,
                         check=False,
                     )
-                    if self._binary_path.exists():
+                    if proc.returncode == 0 and self._binary_path.exists():
                         os.chmod(self._binary_path, 0o755)
-                except Exception:
-                    pass
+                        logger.info("Successfully compiled native macOS speech recognizer.")
+                    elif proc.returncode != 0:
+                        logger.warning(
+                            f"Native macOS speech recognition compiler error (code {proc.returncode}): "
+                            f"{proc.stderr.strip() or 'Unknown compiler error'}"
+                        )
+                except subprocess.TimeoutExpired:
+                    logger.warning("Native macOS speech recognition compilation timed out after 12s.")
+                except Exception as e:
+                    logger.warning(f"Error compiling native macOS speech recognizer: {e}")
+        return self._binary_path.exists() and os.access(self._binary_path, os.X_OK)
         return self._binary_path.exists() and os.access(self._binary_path, os.X_OK)
 
     async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:

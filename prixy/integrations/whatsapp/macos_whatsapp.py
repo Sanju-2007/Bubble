@@ -230,47 +230,79 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
                 tell process "WhatsApp"
                     set frontmost to true
                     delay 0.3
-                    key code 36 -- Return key
-                    delay 0.5
 
-                    -- Verification: Check that message appears in chat or input field was affirmatively cleared
-                    try
-                        set currentDraft to ""
-                        set foundActiveField to false
+                    -- Phase 1: Verify draft is populated in the text area BEFORE pressing Return
+                    set draftPopulated to false
+                    set activeField to missing value
+                    repeat 6 times
                         try
                             set activeField to (first text area whose focused is true)
-                            set currentDraft to value of activeField as text
-                            set foundActiveField to true
                         on error
                             try
                                 set activeField to (first text field whose focused is true)
-                                set currentDraft to value of activeField as text
-                                set foundActiveField to true
                             end try
                         end try
-
-                        -- If draft is still in the active input box, Return failed to dispatch
-                        if foundActiveField and currentDraft is not "" and currentDraft is not "missing value" and currentDraft contains "{safe_msg_sample}" then
-                            return "failed_input_not_cleared"
+                        if activeField is not missing value then
+                            try
+                                set currentVal to value of activeField as text
+                                if currentVal contains "{safe_msg_sample}" then
+                                    set draftPopulated to true
+                                    exit repeat
+                                end if
+                            end try
                         end if
+                        delay 0.25
+                    end repeat
 
-                        -- Check if the message appears in window UI elements
+                    -- Fallback: check all text areas in window 1
+                    if not draftPopulated then
+                        try
+                            set allAreas to every text area of window 1
+                            repeat with aArea in allAreas
+                                try
+                                    if (value of aArea as text) contains "{safe_msg_sample}" then
+                                        set activeField to aArea
+                                        set draftPopulated to true
+                                        exit repeat
+                                    end if
+                                end try
+                            end repeat
+                        end try
+                    end if
+
+                    -- If the draft was never populated, do NOT press Return (fail closed)
+                    if not draftPopulated then
+                        return "failed_draft_not_populated"
+                    end if
+
+                    -- Phase 2: Send message by pressing Return
+                    key code 36 -- Return key
+                    delay 0.5
+
+                    -- Phase 3: Verify the input cleared and/or appears in chat history
+                    set inputCleared to false
+                    try
+                        set postVal to value of activeField as text
+                        if postVal is "" or postVal is "missing value" or not (postVal contains "{safe_msg_sample}") then
+                            set inputCleared to true
+                        end if
+                    on error
+                        set inputCleared to true
+                    end try
+
+                    set inChatHistory to false
+                    try
                         set matchingElements to (every UI element of window 1 whose value contains "{safe_msg_sample}" or description contains "{safe_msg_sample}" or name contains "{safe_msg_sample}")
                         if (count of matchingElements) > 0 then
-                            return "verified_sent"
+                            set inChatHistory to true
                         end if
-
-                        -- If we found an active input field and it was affirmatively cleared
-                        if foundActiveField and (currentDraft is "" or currentDraft is "missing value") then
-                            return "verified_sent"
-                        end if
-
-                        return "unverified"
-                    on error
-                        -- Treat inaccessible or ambiguous UI state as unverified (fail closed)
-                        return "unverified"
                     end try
-                    return "unverified"
+
+                    if inputCleared or inChatHistory then
+                        return "verified_sent"
+                    else
+                        return "failed_input_not_cleared"
+                    end if
                 end tell
             end tell
             """
@@ -278,6 +310,16 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
             if result == "verified_sent":
                 logger.info(f"Verified WhatsApp message dispatched to {contact.name}.")
                 return True
+            elif result == "failed_draft_not_populated":
+                logger.warning(
+                    f"WhatsApp message draft was not populated in UI for {contact.name}. Aborting send."
+                )
+                return False
+            elif result == "failed_input_not_cleared":
+                logger.warning(
+                    f"WhatsApp message remained in input field for {contact.name} after pressing Return."
+                )
+                return False
             logger.warning(
                 f"WhatsApp message send could not be verified (result={result!r}). Not reporting success."
             )

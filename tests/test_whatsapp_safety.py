@@ -3,7 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 from prixy.actions.base import ActionContext
 from prixy.integrations.whatsapp.actions import (
@@ -177,6 +177,33 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Failed to verify", res.error)
         finally:
             self.adapter.mock_send_verified = True
+
+    async def test_send_message_aborts_if_draft_not_populated(self) -> None:
+        live_adapter = MacOSWhatsAppAdapter(contact_book=self.contact_book, mock_mode=False)
+        alice = self.contact_book.search_contacts("Alice Wonderland")[0]
+
+        with patch.object(live_adapter, "_open_url", AsyncMock(return_value=True)), \
+             patch.object(live_adapter, "_run_applescript", AsyncMock(return_value="failed_draft_not_populated")):
+            success = await live_adapter.send_message(alice, "Hello Alice")
+            self.assertFalse(success)
+
+    async def test_send_message_fails_if_input_not_cleared(self) -> None:
+        live_adapter = MacOSWhatsAppAdapter(contact_book=self.contact_book, mock_mode=False)
+        alice = self.contact_book.search_contacts("Alice Wonderland")[0]
+
+        with patch.object(live_adapter, "_open_url", AsyncMock(return_value=True)), \
+             patch.object(live_adapter, "_run_applescript", AsyncMock(return_value="failed_input_not_cleared")):
+            success = await live_adapter.send_message(alice, "Hello Alice")
+            self.assertFalse(success)
+
+    async def test_send_message_succeeds_when_verified_sent(self) -> None:
+        live_adapter = MacOSWhatsAppAdapter(contact_book=self.contact_book, mock_mode=False)
+        alice = self.contact_book.search_contacts("Alice Wonderland")[0]
+
+        with patch.object(live_adapter, "_open_url", AsyncMock(return_value=True)), \
+             patch.object(live_adapter, "_run_applescript", AsyncMock(return_value="verified_sent")):
+            success = await live_adapter.send_message(alice, "Hello Alice")
+            self.assertTrue(success)
 
     async def test_contacts_load_failure_preserves_damaged_file(self) -> None:
         damaged_file = Path(self.temp_dir.name) / "corrupt_contacts.json"

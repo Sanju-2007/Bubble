@@ -50,12 +50,13 @@ class MacOSSynthesisTTS(TTSEngine):
     def __init__(self, voice: Optional[str] = None) -> None:
         self.voice = voice or "Samantha"
         self._current_process: Optional[subprocess.Popen] = None
+        self._stop_requested = False
 
     async def speak(self, text: str) -> None:
         if not text or not text.strip():
             return
 
-        self.stop()
+        self._stop_requested = False
         cmd = ["say", text]
         if self.voice and platform.system() == "Darwin":
             cmd = ["say", "-v", self.voice, text]
@@ -67,31 +68,42 @@ class MacOSSynthesisTTS(TTSEngine):
         try:
             # Run in a background thread with an adaptive timeout based on utterance length
             loop = asyncio.get_running_loop()
-            self._current_process = subprocess.Popen(
+            proc = subprocess.Popen(
                 cmd,
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.DEVNULL,
             )
+            self._current_process = proc
+
+            if self._stop_requested:
+                if proc.poll() is None:
+                    proc.terminate()
+                return
 
             def _wait_proc() -> None:
-                proc = self._current_process
-                if proc:
+                p = self._current_process
+                if p:
                     try:
-                        proc.wait(timeout=dynamic_timeout)
+                        p.wait(timeout=dynamic_timeout)
                     except subprocess.TimeoutExpired:
                         logger.warning(f"macOS speech synthesis timed out after {dynamic_timeout:.1f}s.")
                         try:
-                            proc.terminate()
+                            p.terminate()
                         except Exception:
                             pass
 
             await loop.run_in_executor(None, _wait_proc)
+        except asyncio.CancelledError:
+            if self._current_process and self._current_process.poll() is None:
+                self._current_process.terminate()
+            return
         except Exception as e:
             logger.error(f"Error during macOS speech synthesis: {e}")
         finally:
             self._current_process = None
 
     def stop(self) -> None:
+        self._stop_requested = True
         if self._current_process and self._current_process.poll() is None:
             logger.info("Interrupting active macOS speech output.")
             try:
@@ -117,6 +129,8 @@ class OpenAI_TTS(TTSEngine):
         self._fallback = MacOSSynthesisTTS()
         self._is_speaking = False
         self._current_process: Optional[subprocess.Popen] = None
+        self._generation_task: Optional[asyncio.Task] = None
+        self._stop_requested = False
 
         if self.api_key and HAS_OPENAI:
             self._client = AsyncOpenAI(api_key=self.api_key)
@@ -125,26 +139,39 @@ class OpenAI_TTS(TTSEngine):
         if not text or not text.strip():
             return
 
+        self._stop_requested = False
+
         if not self._client:
             logger.info("OpenAI client not configured for TTS. Using macOS fallback.")
-            await self._fallback.speak(text)
+            if not self._stop_requested:
+                await self._fallback.speak(text)
             return
 
         logger.info(f"Synthesizing speech via OpenAI TTS ({self.voice}, {self.model}): \"{text[:60]}...\"")
         try:
             self._is_speaking = True
-            response = await self._client.audio.speech.create(
+            # Wrap API request in an explicit task so stop() can cancel it immediately
+            create_coro = self._client.audio.speech.create(
                 model=self.model,
                 voice=self.voice,
                 input=text,
                 response_format="mp3",
             )
+            self._generation_task = asyncio.create_task(create_coro)
+            try:
+                response = await self._generation_task
+            finally:
+                self._generation_task = None
+
+            if self._stop_requested:
+                logger.info("Speech generation cancelled by stop() request.")
+                return
+
             audio_bytes = response.content
 
             # Play synthesized MP3 audio via macOS afplay or fallback
             if platform.system() == "Darwin":
                 loop = asyncio.get_running_loop()
-                # Use afplay via temporary buffer or pipe
                 proc = subprocess.Popen(
                     ["afplay", "-"],
                     stdin=subprocess.PIPE,
@@ -152,25 +179,42 @@ class OpenAI_TTS(TTSEngine):
                     stderr=subprocess.DEVNULL,
                 )
                 self._current_process = proc
-                await loop.run_in_executor(None, proc.communicate, audio_bytes)
+                try:
+                    await loop.run_in_executor(None, proc.communicate, audio_bytes)
+                except asyncio.CancelledError:
+                    if proc.poll() is None:
+                        proc.terminate()
+                    raise
             else:
-                await self._fallback.speak(text)
+                if not self._stop_requested:
+                    await self._fallback.speak(text)
 
+        except asyncio.CancelledError:
+            logger.info("OpenAI speech synthesis task cancelled.")
+            if self._current_process and self._current_process.poll() is None:
+                self._current_process.terminate()
+            return
         except Exception as e:
-            logger.warning(f"OpenAI TTS synthesis failed ({e}). Falling back to macOS voice.")
-            await self._fallback.speak(text)
+            if not self._stop_requested:
+                logger.warning(f"OpenAI TTS synthesis failed ({e}). Falling back to macOS voice.")
+                await self._fallback.speak(text)
         finally:
             self._is_speaking = False
             self._current_process = None
 
     def stop(self) -> None:
+        self._stop_requested = True
         self._is_speaking = False
+        if self._generation_task and not self._generation_task.done():
+            self._generation_task.cancel()
+            self._generation_task = None
         self._fallback.stop()
         if self._current_process and self._current_process.poll() is None:
             try:
                 self._current_process.terminate()
             except Exception:
                 pass
+            self._current_process = None
 
 
 class MockTTS(TTSEngine):
@@ -194,6 +238,7 @@ class TTSManager:
     def __init__(self, engine: Optional[TTSEngine] = None) -> None:
         settings = get_settings()
         self.event_bus = get_event_bus()
+        self._active_task: Optional[asyncio.Task] = None
 
         if engine:
             self.engine = engine
@@ -216,19 +261,31 @@ class TTSManager:
         if not text or not text.strip():
             return
 
+        self._active_task = asyncio.current_task()
         self.event_bus.publish(
             Event(event_type=EventType.SPEAKING_STARTED, payload={"text": text}, source="tts")
         )
         try:
             await self.engine.speak(text)
+        except asyncio.CancelledError:
+            logger.info("TTSManager speech cancelled by interruption.")
         finally:
+            self._active_task = None
             self.event_bus.publish(
                 Event(event_type=EventType.SPEAKING_STOPPED, payload={"text": text}, source="tts")
             )
 
     def stop(self, publish_event: bool = True) -> None:
-        """Immediately interrupt active speech."""
+        """Immediately interrupt active speech and speech generation."""
         self.engine.stop()
+        if self._active_task and not self._active_task.done():
+            try:
+                loop = asyncio.get_running_loop()
+                current = asyncio.current_task(loop)
+            except RuntimeError:
+                current = None
+            if self._active_task != current:
+                self._active_task.cancel()
         if publish_event:
             self.event_bus.publish(
                 Event(event_type=EventType.SPEAKING_INTERRUPTED, payload={}, source="tts")

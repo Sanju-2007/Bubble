@@ -69,6 +69,29 @@ class TestSTT(unittest.IsolatedAsyncioTestCase):
                 await engine.transcribe(b"fake_wav")
             mock_proc.kill.assert_called_once()
 
+    async def test_macos_speech_compilation_timeout_and_error_logging(self) -> None:
+        import subprocess
+        from unittest.mock import MagicMock, patch
+        from pathlib import Path
+
+        engine = MacOSSpeech_STT(binary_path=Path("/tmp/nonexistent_test_bin_xyz"))
+
+        def mock_path_exists(p: Path) -> bool:
+            return str(p).endswith("transcribe.swift")
+
+        with patch("platform.system", return_value="Darwin"), \
+             patch.object(Path, "exists", autospec=True, side_effect=mock_path_exists), \
+             patch("subprocess.run", side_effect=subprocess.TimeoutExpired(cmd="swiftc", timeout=12.0)):
+            available = engine.is_available()
+            self.assertFalse(available)
+            self.assertTrue(engine._compilation_attempted)
+
+            # Subsequent call does not re-attempt compilation
+            with patch("subprocess.run") as mock_run:
+                available_again = engine.is_available()
+                self.assertFalse(available_again)
+                mock_run.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

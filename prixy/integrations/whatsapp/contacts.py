@@ -93,7 +93,7 @@ class ContactBookManager:
         if not binary_path.exists() and swift_src.exists():
             try:
                 os.makedirs("/tmp/clang-cache", exist_ok=True)
-                subprocess.run(
+                proc = subprocess.run(
                     [
                         "swiftc",
                         "-module-cache-path",
@@ -103,12 +103,20 @@ class ContactBookManager:
                         "-o",
                         str(binary_path),
                     ],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    timeout=12.0,
                     check=False,
                 )
-                if binary_path.exists():
+                if proc.returncode == 0 and binary_path.exists():
                     os.chmod(binary_path, 0o755)
+                    logger.info("Successfully compiled sync_contacts Swift helper.")
+                elif proc.returncode != 0:
+                    logger.warning(
+                        f"Could not compile sync_contacts Swift helper: {proc.stderr.strip() or 'Unknown compiler error'}"
+                    )
+            except subprocess.TimeoutExpired:
+                logger.warning("Swift compilation of sync_contacts helper timed out after 12s.")
             except Exception as e:
                 logger.warning(f"Could not compile sync_contacts Swift helper: {e}")
 
