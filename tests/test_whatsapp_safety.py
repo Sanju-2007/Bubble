@@ -161,6 +161,20 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(res.success)
         self.assertFalse(res.requires_confirmation)
         self.assertIn("Sent WhatsApp message to Alice Wonderland", res.message)
+        self.assertTrue(res.data.get("verified"))
+
+    async def test_send_message_fails_if_verification_fails(self) -> None:
+        auto_send_action = SendWhatsAppMessageAction(self.adapter, enforce_confirmation=False)
+        ctx = ActionContext(confirmed_by_user=False)
+        self.adapter.mock_send_verified = False
+        try:
+            res = await auto_send_action.execute(
+                {"contact_name": "Alice Wonderland", "message": "Unverified message"}, ctx
+            )
+            self.assertFalse(res.success)
+            self.assertIn("Failed to verify", res.error)
+        finally:
+            self.adapter.mock_send_verified = True
 
 
 if __name__ == "__main__":

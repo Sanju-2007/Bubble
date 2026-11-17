@@ -71,6 +71,10 @@ class BrainCoordinator:
         # Subscribe to speech transcribed events from VoicePipeline
         self.event_bus.subscribe(EventType.SPEECH_TRANSCRIBED, self._handle_speech_transcribed)
 
+    def close(self) -> None:
+        """Release the global event-bus subscription when this brain is disposed."""
+        self.event_bus.unsubscribe(EventType.SPEECH_TRANSCRIBED, self._handle_speech_transcribed)
+
     async def _handle_speech_transcribed(self, event: Event) -> None:
         """Handle incoming speech recognized by the voice pipeline."""
         transcript = event.get("text")

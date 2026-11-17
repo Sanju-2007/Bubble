@@ -85,15 +85,111 @@ class BaseAction(ABC):
         pass
 
     def validate_inputs(self, params: dict[str, Any]) -> dict[str, Any]:
-        """Validate input parameters before execution.
+        """Validate input parameters before execution against the JSON Schema.
 
-        Subclasses may override this to perform deep type or constraint checks.
+        Validates:
+        - Required keys exist and are not None (unless schema explicitly permits null)
+        - Parameter types match schema (string, integer, number, boolean, array, object)
+        - Allowed values (enum constraints)
+        - Numeric limits (minimum, maximum)
+        - String length constraints (minLength, maxLength)
+        - Disallows undeclared parameters if additionalProperties is False
         """
-        schema = self.get_parameters_schema()
-        required_keys = schema.get("required", [])
+        schema = self.get_parameters_schema() or {}
+        properties: dict[str, Any] = schema.get("properties", {})
+        required_keys: list[str] = schema.get("required", [])
+
+        # 1. Required keys
         for req in required_keys:
             if req not in params:
                 raise ValueError(f"Missing required parameter '{req}' for tool '{self.name}'.")
+            if params[req] is None and properties.get(req, {}).get("type") != "null":
+                raise ValueError(f"Required parameter '{req}' cannot be null for tool '{self.name}'.")
+
+        # 2. Check additional properties
+        if schema.get("additionalProperties") is False:
+            unknown = set(params.keys()) - set(properties.keys())
+            if unknown:
+                raise ValueError(
+                    f"Unexpected parameters for tool '{self.name}': {', '.join(sorted(unknown))}."
+                )
+
+        # 3. Property constraints
+        for key, val in params.items():
+            if key not in properties:
+                continue
+            prop_schema = properties[key]
+            expected_type = prop_schema.get("type")
+
+            if val is None:
+                if expected_type != "null":
+                    raise ValueError(f"Parameter '{key}' cannot be null for tool '{self.name}'.")
+                continue
+
+            # Type checks
+            if expected_type == "string":
+                if not isinstance(val, str):
+                    raise ValueError(
+                        f"Parameter '{key}' for tool '{self.name}' must be a string, got {type(val).__name__}."
+                    )
+                if "minLength" in prop_schema and len(val) < prop_schema["minLength"]:
+                    raise ValueError(
+                        f"Parameter '{key}' must have at least {prop_schema['minLength']} characters."
+                    )
+                if "maxLength" in prop_schema and len(val) > prop_schema["maxLength"]:
+                    raise ValueError(
+                        f"Parameter '{key}' must have at most {prop_schema['maxLength']} characters."
+                    )
+            elif expected_type == "integer":
+                if not isinstance(val, int) or isinstance(val, bool):
+                    raise ValueError(
+                        f"Parameter '{key}' for tool '{self.name}' must be an integer, got {type(val).__name__}."
+                    )
+                if "minimum" in prop_schema and val < prop_schema["minimum"]:
+                    raise ValueError(
+                        f"Parameter '{key}' must be at least {prop_schema['minimum']}, got {val}."
+                    )
+                if "maximum" in prop_schema and val > prop_schema["maximum"]:
+                    raise ValueError(
+                        f"Parameter '{key}' must be at most {prop_schema['maximum']}, got {val}."
+                    )
+            elif expected_type == "number":
+                if not isinstance(val, (int, float)) or isinstance(val, bool):
+                    raise ValueError(
+                        f"Parameter '{key}' for tool '{self.name}' must be a number, got {type(val).__name__}."
+                    )
+                if "minimum" in prop_schema and val < prop_schema["minimum"]:
+                    raise ValueError(
+                        f"Parameter '{key}' must be at least {prop_schema['minimum']}, got {val}."
+                    )
+                if "maximum" in prop_schema and val > prop_schema["maximum"]:
+                    raise ValueError(
+                        f"Parameter '{key}' must be at most {prop_schema['maximum']}, got {val}."
+                    )
+            elif expected_type == "boolean":
+                if not isinstance(val, bool):
+                    raise ValueError(
+                        f"Parameter '{key}' for tool '{self.name}' must be a boolean, got {type(val).__name__}."
+                    )
+            elif expected_type == "array":
+                if not isinstance(val, list):
+                    raise ValueError(
+                        f"Parameter '{key}' for tool '{self.name}' must be a list/array, got {type(val).__name__}."
+                    )
+            elif expected_type == "object":
+                if not isinstance(val, dict):
+                    raise ValueError(
+                        f"Parameter '{key}' for tool '{self.name}' must be an object/dict, got {type(val).__name__}."
+                    )
+
+            # Enum checks
+            if "enum" in prop_schema and val not in prop_schema["enum"]:
+                allowed = prop_schema["enum"]
+                raise ValueError(
+                    f"Invalid value {val!r} for parameter '{key}' in tool '{self.name}'. "
+                    f"Allowed values are: {allowed}."
+                )
+
         return params
 
     def confirmation_prompt(self, params: dict[str, Any]) -> str:

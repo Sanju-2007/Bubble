@@ -99,6 +99,55 @@ class TestActionRegistry(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(res.success)
         self.assertIn("Missing required parameter 'query'", res.error)
 
+    async def test_parameter_type_validation_failure(self) -> None:
+        # String parameter given an integer
+        res = await self.registry.execute("mock_low_risk", {"query": 12345})
+        self.assertFalse(res.success)
+        self.assertIn("must be a string", res.error)
+
+    async def test_parameter_null_rejection(self) -> None:
+        # Required parameter passed as None
+        res = await self.registry.execute("mock_low_risk", {"query": None})
+        self.assertFalse(res.success)
+        self.assertIn("cannot be null", res.error)
+
+    async def test_enum_and_numeric_validation(self) -> None:
+        class MockConfigAction(BaseAction):
+            name = "mock_config"
+            description = "Config with enums and numbers."
+            def get_parameters_schema(self):
+                return {
+                    "type": "object",
+                    "properties": {
+                        "mode": {"type": "string", "enum": ["fast", "slow"]},
+                        "level": {"type": "integer", "minimum": 1, "maximum": 10},
+                    },
+                    "required": ["mode", "level"],
+                }
+            async def execute(self, params, ctx):
+                return ActionResult.ok()
+
+        self.registry.register(MockConfigAction())
+
+        # Invalid enum value
+        res_enum = await self.registry.execute("mock_config", {"mode": "turbo", "level": 5})
+        self.assertFalse(res_enum.success)
+        self.assertIn("Allowed values are: ['fast', 'slow']", res_enum.error)
+
+        # Level too high (above maximum 10)
+        res_max = await self.registry.execute("mock_config", {"mode": "fast", "level": 15})
+        self.assertFalse(res_max.success)
+        self.assertIn("must be at most 10", res_max.error)
+
+        # Level too low (below minimum 1)
+        res_min = await self.registry.execute("mock_config", {"mode": "fast", "level": 0})
+        self.assertFalse(res_min.success)
+        self.assertIn("must be at least 1", res_min.error)
+
+        # Valid input passes
+        res_ok = await self.registry.execute("mock_config", {"mode": "fast", "level": 5})
+        self.assertTrue(res_ok.success)
+
     async def test_unknown_action(self) -> None:
         res = await self.registry.execute("non_existent_tool", {})
         self.assertFalse(res.success)

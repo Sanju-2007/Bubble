@@ -233,6 +233,66 @@ class TestSettingsPanel(unittest.TestCase):
         panel = self._create_panel()
         self.assertGreater(panel._voice_combo.count(), 0)
 
+    def test_settings_save_shows_warning_on_os_error(self):
+        from unittest.mock import patch, MagicMock
+        from pathlib import Path
+        panel = self._create_panel()
+        with patch.object(Path, "write_text", side_effect=OSError("Read-only filesystem")), \
+             patch("PySide6.QtWidgets.QMessageBox.warning") as mock_warn:
+            panel._save()
+            mock_warn.assert_called_once()
+            args, _ = mock_warn.call_args
+            self.assertEqual(args[1], "Settings Save Warning")
+            self.assertIn("Read-only filesystem", args[2])
+
+
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestSystemTray(unittest.TestCase):
+    """Test PrixySystemTray mute, window toggle, and menu behavior."""
+
+    def setUp(self):
+        self.app = _get_or_create_app()
+
+    def test_system_tray_toggle_mute_pauses_voice_pipeline(self):
+        from unittest.mock import MagicMock
+        from prixy.desktop.system_tray import PrixySystemTray
+        from PySide6.QtWidgets import QMainWindow
+
+        mock_window = QMainWindow()
+        mock_pipeline = MagicMock()
+        mock_app_core = MagicMock()
+        mock_app_core.voice_pipeline = mock_pipeline
+
+        tray = PrixySystemTray(main_window=mock_window, app_core=mock_app_core)
+
+        # Mute
+        tray._toggle_mute(True)
+        self.assertTrue(tray._muted)
+        mock_pipeline.pause_wake_word.assert_called_once()
+
+        # Unmute
+        tray._toggle_mute(False)
+        self.assertFalse(tray._muted)
+        mock_pipeline.resume_wake_word.assert_called_once()
+
+    def test_system_tray_toggle_window(self):
+        from unittest.mock import MagicMock
+        from prixy.desktop.system_tray import PrixySystemTray
+        from PySide6.QtWidgets import QMainWindow
+
+        mock_window = QMainWindow()
+        mock_window.show = MagicMock()
+        mock_window.hide = MagicMock()
+        mock_window.isVisible = MagicMock(return_value=False)
+
+        tray = PrixySystemTray(main_window=mock_window)
+        tray._toggle_window()
+        mock_window.show.assert_called_once()
+
+        mock_window.isVisible.return_value = True
+        tray._toggle_window()
+        mock_window.hide.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

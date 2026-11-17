@@ -28,6 +28,7 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
         self.contact_book = contact_book or ContactBookManager()
         self._current_call_status: CallStatus = CallStatus.IDLE
         self._active_contact: Optional[Contact] = None
+        self.mock_send_verified: bool = True
 
         if self.mock_mode:
             logger.info("MacOSWhatsAppAdapter operating in safe mock mode (no real calls placed).")
@@ -72,6 +73,22 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
             logger.error(f"Failed to execute WhatsApp AppleScript: {e}")
             return ""
 
+    async def _open_url(self, *args: str) -> bool:
+        """Run macOS `open` with a deadline and reap the child on timeout."""
+        proc = await asyncio.create_subprocess_exec("open", *args)
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=8.0)
+        except asyncio.TimeoutError:
+            if proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.wait()
+            logger.warning("macOS open command timed out after 8 seconds.")
+            return False
+        return proc.returncode == 0
+
     async def initiate_call(self, contact: Contact) -> bool:
         """Initiate WhatsApp voice call to a verified contact."""
         logger.info(f"Initiating WhatsApp call to: {contact.display_name()}")
@@ -94,9 +111,7 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
         # Open only the resolved contact's chat before attempting the call.
         url = f"whatsapp://send?phone={phone}"
         try:
-            proc = await asyncio.create_subprocess_exec("open", url)
-            await asyncio.wait_for(proc.wait(), timeout=8.0)
-            if proc.returncode != 0:
+            if not await self._open_url(url):
                 self._current_call_status = CallStatus.FAILED
                 return False
             await asyncio.sleep(1.0)  # Allow UI to open and render chat
@@ -178,18 +193,19 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
 
         url = f"whatsapp://send?phone={phone}"
         try:
-            proc = await asyncio.create_subprocess_exec("open", url)
-            await asyncio.wait_for(proc.wait(), timeout=8.0)
-            return proc.returncode == 0
+            return await self._open_url(url)
         except Exception as e:
             logger.error(f"Failed to open WhatsApp chat: {e}")
             return False
 
     async def send_message(self, contact: Contact, message: str) -> bool:
-        """Send a WhatsApp text message to a contact."""
+        """Send a WhatsApp text message to a contact and verify delivery in UI."""
         logger.info(f"Sending WhatsApp message to {contact.display_name()} ({len(message)} characters).")
         if self.mock_mode:
-            logger.info(f"[MOCK] WhatsApp message sent to {contact.name}.")
+            if not getattr(self, "mock_send_verified", True):
+                logger.warning(f"[MOCK] WhatsApp send verification failed for {contact.name}.")
+                return False
+            logger.info(f"[MOCK] WhatsApp message verified and sent to {contact.name}.")
             return True
 
         phone = re.sub(r"\D", "", contact.phone_number or "")
@@ -198,28 +214,69 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
 
         encoded_text = urllib.parse.quote(message)
         url = f"whatsapp://send?phone={phone}&text={encoded_text}"
+        safe_msg_sample = (
+            message.replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ").strip()[:40]
+        )
 
         try:
             # 1. Open WhatsApp chat with pre-populated text
-            proc = await asyncio.create_subprocess_exec("open", url)
-            await asyncio.wait_for(proc.wait(), timeout=8.0)
-            if proc.returncode != 0:
+            if not await self._open_url(url):
                 return False
             await asyncio.sleep(0.8)  # Allow UI to open and populate message
 
-            # 2. Press Return to send the message
-            applescript = """
+            # 2. Press Return to send the message and verify the chat state
+            applescript = f"""
             tell application "System Events"
                 tell process "WhatsApp"
                     set frontmost to true
                     delay 0.3
                     key code 36 -- Return key
-                    return "ok"
+                    delay 0.5
+
+                    -- Verification: Check that input field was cleared or message appears in chat
+                    try
+                        set currentDraft to ""
+                        try
+                            set activeField to (first text area whose focused is true)
+                            set currentDraft to value of activeField as text
+                        on error
+                            try
+                                set activeField to (first text field whose focused is true)
+                                set currentDraft to value of activeField as text
+                            end try
+                        end try
+
+                        -- If draft is still in the active input box, Return failed to dispatch
+                        if currentDraft is not "" and currentDraft is not "missing value" and currentDraft contains "{safe_msg_sample}" then
+                            return "failed_input_not_cleared"
+                        end if
+
+                        -- Check if the message appears in window UI elements
+                        set matchingElements to (every UI element of window 1 whose value contains "{safe_msg_sample}" or description contains "{safe_msg_sample}" or name contains "{safe_msg_sample}")
+                        if (count of matchingElements) > 0 then
+                            return "verified_sent"
+                        end if
+
+                        -- If the input field was emptied, the message dispatched
+                        if currentDraft is "" or currentDraft is "missing value" then
+                            return "verified_sent"
+                        end if
+                    on error
+                        -- Fallback for non-standard accessibility trees
+                        return "unverified"
+                    end try
+                    return "verified_sent"
                 end tell
             end tell
             """
             result = await self._run_applescript(applescript)
-            return result == "ok"
+            if result == "verified_sent":
+                logger.info(f"Verified WhatsApp message dispatched to {contact.name}.")
+                return True
+            logger.warning(
+                f"WhatsApp message send could not be verified (result={result!r}). Not reporting success."
+            )
+            return False
         except Exception as e:
             logger.error(f"Failed to send WhatsApp message: {e}")
             return False

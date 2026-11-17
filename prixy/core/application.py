@@ -248,6 +248,8 @@ class PrixyApplication:
         if self.voice_pipeline:
             self.voice_pipeline.stop()
 
+        self.brain.close()
+
         self.event_bus.publish(
             Event(
                 event_type=EventType.STATE_CHANGED,

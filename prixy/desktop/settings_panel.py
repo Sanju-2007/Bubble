@@ -587,17 +587,23 @@ class SettingsPanel(QDialog):  # type: ignore
 
     def _save(self) -> None:
         """Persist settings and close."""
+        save_errors: list[str] = []
+
         api_key = self._api_key_input.text().strip()
         if api_key:
             self._settings.openai_api_key = api_key
             if not self._settings.set_secure_key("openai_api_key", api_key):
-                logger.warning("Keychain unavailable; AI provider key is not securely persisted.")
+                msg = "macOS Keychain is unavailable; AI provider key could not be securely persisted."
+                logger.warning(msg)
+                save_errors.append(msg)
 
         # Update in-memory settings (takes effect until next restart for other values)
         base_url = self._base_url_input.text().strip()
         self._settings.openai_base_url = base_url if base_url else None
         self._settings.openai_model_chat = self._model_combo.currentText()
         self._settings.voice_name = self._voice_combo.currentText()
+        self._settings.wake_word_enabled = self._wake_word_check.isChecked()
+        self._settings.memory_enabled = self._memory_check.isChecked()
         user_name = self._user_name_input.text().strip() or "Sanju"
         user_details = self._user_details_input.text().strip()
         self._settings.user_name = user_name
@@ -615,6 +621,8 @@ class SettingsPanel(QDialog):  # type: ignore
             "PRIXY_STT_MODEL": self._settings.stt_model,
             "USER_NAME": user_name,
             "USER_DETAILS": user_details,
+            "PRIXY_WAKE_WORD_ENABLED": str(self._settings.wake_word_enabled).lower(),
+            "PRIXY_MEMORY_ENABLED": str(self._settings.memory_enabled).lower(),
         }
         try:
             lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []
@@ -630,10 +638,23 @@ class SettingsPanel(QDialog):  # type: ignore
             output.extend(f"{key}={value}" for key, value in updates.items() if key not in written)
             env_file.write_text("\n".join(output) + "\n", encoding="utf-8")
         except OSError as exc:
-            logger.warning(f"Could not persist settings to {env_file}: {exc}")
+            msg = f"Could not persist settings to {env_file.name}: {exc}"
+            logger.error(msg)
+            save_errors.append(msg)
+
+        if save_errors:
+            error_details = "\n• " + "\n• ".join(save_errors)
+            QMessageBox.warning(
+                self,
+                "Settings Save Warning",
+                f"Your settings were applied for this session, but could not be saved to disk:\n{error_details}\n\nChanges may not persist after Prixy is restarted.",
+            )
 
         app_core = getattr(self.parent(), "_app_core", None)
         if app_core:
+            app_core.memory.set_enabled(self._settings.memory_enabled)
+            if app_core.voice_pipeline:
+                app_core.voice_pipeline.set_wake_word_enabled(self._settings.wake_word_enabled)
             app_core.reload_ai_clients()
 
         logger.info(

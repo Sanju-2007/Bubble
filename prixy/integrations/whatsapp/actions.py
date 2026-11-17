@@ -280,16 +280,16 @@ class SendWhatsAppMessageAction(BaseAction):
                 metadata={"bound_contact": target.name},
             )
 
-        # 3. Verified approved: dispatch message
+        # 3. Verified approved: dispatch message and verify send in chat
         success = await self.adapter.send_message(target, message)
         if success:
             return ActionResult.ok(
-                data={"contact": target.name, "message": message},
+                data={"contact": target.name, "message": message, "verified": True},
                 message=f"Sent WhatsApp message to {target.name}: \"{message}\"",
             )
         return ActionResult.fail(
-            error="Failed to send WhatsApp message.",
-            message=f"I couldn't send the message to {target.name} in WhatsApp. Please check that WhatsApp is running.",
+            error="Failed to verify WhatsApp message send in chat.",
+            message=f"I couldn't verify that the message was sent to {target.name} in WhatsApp. Please check your WhatsApp chat.",
         )
 
 

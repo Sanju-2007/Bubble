@@ -76,6 +76,7 @@ class PrixySystemTray(QSystemTrayIcon):  # type: ignore
         self._main_window = main_window
         self._app_core = app_core
         self._muted = False
+        self._shutdown_started = False
         self._event_bus = get_event_bus()
 
         # Icon
@@ -172,14 +173,25 @@ class PrixySystemTray(QSystemTrayIcon):  # type: ignore
         """Cleanly stop the backend and exit."""
         import asyncio
 
-        if self._app_core:
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    loop.call_soon_threadsafe(asyncio.ensure_future, self._app_core.stop())
-            except Exception:
-                pass
-        QApplication.quit()
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
+        if not self._app_core:
+            QApplication.quit()
+            return
+        try:
+            asyncio.get_running_loop().create_task(self._shutdown_and_quit())
+        except RuntimeError:
+            logger.exception("No running asyncio loop; quitting without async backend cleanup.")
+            QApplication.quit()
+
+    async def _shutdown_and_quit(self) -> None:
+        try:
+            await self._app_core.stop()
+        except Exception:
+            logger.exception("Backend shutdown failed from the system tray.")
+        finally:
+            QApplication.quit()
 
     # ── Public API ─────────────────────────────────────────────────────────
 

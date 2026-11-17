@@ -50,7 +50,9 @@ class VoicePipeline:
 
         self.hotkey_listener: Optional[HotkeyListener] = None
         if self.enable_hotkey:
-            self.hotkey_listener = HotkeyListener(on_trigger=self._on_hotkey_activated)
+            # Activation is delivered through EventBus; the event handler below
+            # marshals it to the asyncio/Qt thread before changing UI state.
+            self.hotkey_listener = HotkeyListener()
 
         self.wake_word_manager: Optional[WakeWordManager] = None
         if self.enable_wake_word:
@@ -58,6 +60,7 @@ class VoicePipeline:
 
         self._is_listening = False
         self._is_speaking = False
+        self._is_muted = False
         self._state_lock = threading.RLock()
         self._main_loop: Optional[asyncio.AbstractEventLoop] = None
         try:
@@ -108,6 +111,17 @@ class VoicePipeline:
 
     def _handle_listening_started(self, event: Event) -> None:
         """Handle listening request from EventBus."""
+        loop = self._main_loop
+        try:
+            current_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            current_loop = None
+        if loop and loop.is_running() and current_loop is not loop:
+            loop.call_soon_threadsafe(self._start_from_event, event)
+            return
+        self._start_from_event(event)
+
+    def _start_from_event(self, event: Event) -> None:
         if not self._is_listening:
             self.start_listening(play_chime=event.source == "wake_word")
 
@@ -173,6 +187,15 @@ class VoicePipeline:
     def start_listening(self, play_chime: bool = False) -> None:
         """Begin listening for user voice command."""
         with self._state_lock:
+            if self._is_muted:
+                self.event_bus.publish(
+                    Event(
+                        event_type=EventType.STATE_CHANGED,
+                        payload={"state": "muted", "message": "Unmute Prixy to use voice input."},
+                        source="voice",
+                    )
+                )
+                return
             if self._is_listening:
                 return
 
@@ -314,6 +337,64 @@ class VoicePipeline:
             return
         self.start_listening()
 
+    def pause_wake_word(self) -> None:
+        """Mute microphone capture from the system tray."""
+        with self._state_lock:
+            self._is_muted = True
+            self._is_listening = False
+            self._active_utterance_chunks.clear()
+            self._preroll_buffer.clear()
+            if self.wake_word_manager:
+                self.wake_word_manager.stop()
+        # Do not stop PortAudio while holding _state_lock: it can wait for an
+        # in-flight audio callback that needs the same lock to return.
+        self.recorder.stop()
+        self.event_bus.publish(
+            Event(event_type=EventType.STATE_CHANGED, payload={"state": "muted"}, source="voice")
+        )
+
+    def resume_wake_word(self) -> None:
+        """Unmute microphone capture and resume ambient detection if enabled."""
+        with self._state_lock:
+            self._is_muted = False
+            if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                if not self.recorder.start():
+                    message = "Microphone unavailable. Check Prixy’s microphone permission and input device."
+                    self.event_bus.publish(
+                        Event(event_type=EventType.ERROR_OCCURRED, payload={"error": message}, source="voice")
+                    )
+                    self.event_bus.publish(
+                        Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle", "message": message}, source="voice")
+                    )
+                    return
+                self.wake_word_manager.start()
+        self.event_bus.publish(
+            Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle"}, source="voice")
+        )
+
+    def set_wake_word_enabled(self, enabled: bool) -> None:
+        """Apply wake detection preference immediately."""
+        if not self.wake_word_manager:
+            return
+        self.wake_word_manager.set_enabled(enabled)
+        if not enabled:
+            self.wake_word_manager.stop()
+            if not self._is_listening:
+                self.recorder.stop()
+            return
+        if self._is_muted or self._is_listening or self._is_speaking:
+            return
+        if self.recorder.start():
+            self.wake_word_manager.start()
+        else:
+            self.event_bus.publish(
+                Event(
+                    event_type=EventType.ERROR_OCCURRED,
+                    payload={"error": "Ambient listening could not start because the microphone is unavailable."},
+                    source="voice",
+                )
+            )
+
     def start(self) -> None:
         """Start background listeners (hotkey and local wake word)."""
         try:
@@ -343,6 +424,11 @@ class VoicePipeline:
             self.stop_listening()
         except Exception as e:
             logger.warning(f"Error stopping listening during shutdown: {e}")
+
+        with self._state_lock:
+            self._is_muted = True
+            self._active_utterance_chunks.clear()
+            self._preroll_buffer.clear()
 
         # 2. Stop TTS output
         try:

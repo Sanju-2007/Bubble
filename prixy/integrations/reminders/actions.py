@@ -7,7 +7,9 @@ Provides voice-controlled task management like Siri.
 from __future__ import annotations
 
 import asyncio
+import datetime
 import platform
+import re
 import subprocess
 from typing import Any, Optional
 
@@ -15,6 +17,71 @@ from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLeve
 from prixy.core.logging import get_logger
 
 logger = get_logger("integrations.reminders")
+
+
+def _escape_applescript_string(value: str) -> str:
+    """Escape user text before embedding it in an AppleScript string literal."""
+    return (
+        value.replace("\\", "\\\\")
+        .replace('"', '\\"')
+        .replace("\r", "\\r")
+        .replace("\n", "\\n")
+        .replace("\t", "\\t")
+    )
+
+
+def parse_reminder_due_date(raw: str, now: Optional[datetime.datetime] = None) -> Optional[datetime.datetime]:
+    """Parse reminder due date and time expressions into a datetime object."""
+    if not raw or not raw.strip():
+        return None
+    raw = raw.strip()
+    now = now or datetime.datetime.now()
+
+    # 1. Try ISO formats
+    for fmt in (
+        "%Y-%m-%d %H:%M:%S",
+        "%Y-%m-%d %H:%M",
+        "%Y-%m-%dT%H:%M:%S",
+        "%Y-%m-%dT%H:%M",
+        "%Y-%m-%d",
+    ):
+        try:
+            dt = datetime.datetime.strptime(raw, fmt)
+            if fmt == "%Y-%m-%d":
+                dt = dt.replace(hour=9, minute=0, second=0)
+            return dt
+        except ValueError:
+            pass
+
+    # 2. Natural expressions: e.g. "5pm", "tomorrow at 9am", "today at 17:30"
+    lower = raw.lower().strip()
+    is_tomorrow = "tomorrow" in lower
+    is_today = "today" in lower
+    time_part = lower.replace("tomorrow", "").replace("today", "").replace("at", "").strip()
+
+    m = re.match(r"^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*(am|pm)?$", time_part)
+    if m:
+        hour = int(m.group(1))
+        minute = int(m.group(2) or 0)
+        second = int(m.group(3) or 0)
+        meridiem = m.group(4)
+
+        if meridiem == "pm" and hour < 12:
+            hour += 12
+        elif meridiem == "am" and hour == 12:
+            hour = 0
+
+        target_date = now.date()
+        if is_tomorrow:
+            target_date += datetime.timedelta(days=1)
+        elif not is_today:
+            cand = datetime.datetime(target_date.year, target_date.month, target_date.day, hour, minute, second)
+            if cand <= now:
+                target_date += datetime.timedelta(days=1)
+
+        return datetime.datetime(target_date.year, target_date.month, target_date.day, hour, minute, second)
+
+    return None
 
 
 class RemindersAdapter:
@@ -29,6 +96,7 @@ class RemindersAdapter:
 
     async def _run_applescript(self, script: str) -> str:
         """Execute an AppleScript snippet asynchronously with a timeout."""
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 "osascript",
@@ -39,36 +107,85 @@ class RemindersAdapter:
             )
             stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=8.0)
             if proc.returncode == 0:
-                return stdout.decode("utf-8").strip()
+                output = stdout.decode("utf-8").strip()
+                if output.startswith("ERROR:"):
+                    raise RuntimeError(output.removeprefix("ERROR:").strip())
+                return output
             err_msg = stderr.decode("utf-8").strip()
             logger.warning(f"Reminders AppleScript error: {err_msg}")
-            return ""
+            raise RuntimeError(err_msg or f"osascript exited with status {proc.returncode}")
+        except asyncio.TimeoutError as e:
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                except ProcessLookupError:
+                    pass
+                await proc.communicate()
+            logger.warning("Reminders AppleScript timed out after 8 seconds.")
+            raise RuntimeError("Reminders automation timed out.") from e
         except Exception as e:
             logger.warning(f"Failed to execute Reminders AppleScript: {e}")
-            return ""
+            raise
 
-    async def create_reminder(self, title: str, notes: Optional[str] = None) -> bool:
+    async def create_reminder(
+        self,
+        title: str,
+        notes: Optional[str] = None,
+        due_date: Optional[datetime.datetime | str] = None,
+    ) -> bool:
+        if isinstance(due_date, str):
+            due_date = parse_reminder_due_date(due_date)
+
         if self.mock_mode:
-            self._mock_reminders.append({"id": f"rem_{len(self._mock_reminders)+1}", "title": title, "completed": False})
+            self._mock_reminders.append({
+                "id": f"rem_{len(self._mock_reminders)+1}",
+                "title": title,
+                "notes": notes,
+                "due_date": due_date.isoformat() if due_date else None,
+                "completed": False,
+            })
             return True
 
-        safe_title = title.replace('\\', '\\\\').replace('"', '\\"')
-        safe_notes = (notes or "").replace('\\', '\\\\').replace('"', '\\"')
-        script = f"""
-        tell application "Reminders"
-            try
-                set targetList to default list
-                make new reminder at end of targetList with properties {{name:"{safe_title}", body:"{safe_notes}"}}
-                return "ok"
-            on error errText
-                return "error: " & errText
-            end try
-        end tell
-        """
+        safe_title = _escape_applescript_string(title)
+        safe_notes = _escape_applescript_string(notes or "")
+
+        if due_date:
+            script = f"""
+            tell application "Reminders"
+                try
+                    set targetList to default list
+                    set d to current date
+                    set year of d to {due_date.year}
+                    set month of d to {due_date.month}
+                    set day of d to {due_date.day}
+                    set hours of d to {due_date.hour}
+                    set minutes of d to {due_date.minute}
+                    set seconds of d to {due_date.second}
+                    make new reminder at end of targetList with properties {{name:"{safe_title}", body:"{safe_notes}", due date:d}}
+                    return "ok"
+                on error errText
+                    return "error: " & errText
+                end try
+            end tell
+            """
+        else:
+            script = f"""
+            tell application "Reminders"
+                try
+                    set targetList to default list
+                    make new reminder at end of targetList with properties {{name:"{safe_title}", body:"{safe_notes}"}}
+                    return "ok"
+                on error errText
+                    return "error: " & errText
+                end try
+            end tell
+            """
         res = await self._run_applescript(script)
         return res == "ok"
 
     async def list_pending_reminders(self, limit: int = 5) -> list[str]:
+        if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 50:
+            raise ValueError("Reminder limit must be an integer between 1 and 50.")
         if self.mock_mode:
             return [r["title"] for r in self._mock_reminders if not r["completed"]][:limit]
 
@@ -86,14 +203,12 @@ class RemindersAdapter:
                 end repeat
                 set AppleScript's text item delimiters to "||"
                 return rNames as text
-            on error
-                return ""
+            on error errText
+                return "ERROR:" & errText
             end try
         end tell
         """
         output = await self._run_applescript(script)
-        if not output:
-            return []
         return [item.strip() for item in output.split("||") if item.strip()]
 
 
@@ -127,6 +242,10 @@ class CreateReminderAction(BaseAction):
                     "type": "string",
                     "description": "Optional notes or additional details for the reminder.",
                 },
+                "due_date": {
+                    "type": "string",
+                    "description": "Optional due date or time for the reminder (e.g. '5pm', 'tomorrow at 9am', '2026-11-17 17:00:00').",
+                },
             },
             "required": ["title"],
         }
@@ -134,13 +253,35 @@ class CreateReminderAction(BaseAction):
     async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
         title = params.get("title", "").strip()
         notes = params.get("notes", "").strip()
+        due_date_str = params.get("due_date", "").strip() if isinstance(params.get("due_date"), str) else None
+
         if not title:
             return ActionResult.fail(error="Reminder title cannot be empty.")
 
-        success = await self.adapter.create_reminder(title, notes=notes or None)
+        due_dt = None
+        if due_date_str:
+            due_dt = parse_reminder_due_date(due_date_str)
+            if not due_dt:
+                return ActionResult.fail(
+                    error=f"Could not parse due date or time '{due_date_str}'.",
+                    message=f"I couldn't understand the time '{due_date_str}'. Please specify a time like '5pm' or 'tomorrow at 9am'.",
+                )
+
+        success = await self.adapter.create_reminder(title, notes=notes or None, due_date=due_dt)
         if success:
-            msg = f"I've added '{title}' to your Reminders."
-            return ActionResult.ok(data={"title": title, "notes": notes}, message=msg)
+            if due_dt:
+                time_str = due_dt.strftime("%A at %I:%M %p")
+                msg = f"I've added '{title}' for {time_str} to your Reminders."
+            else:
+                msg = f"I've added '{title}' to your Reminders."
+            return ActionResult.ok(
+                data={
+                    "title": title,
+                    "notes": notes,
+                    "due_date": due_dt.isoformat() if due_dt else None,
+                },
+                message=msg,
+            )
         else:
             return ActionResult.fail(
                 error="Could not create reminder in Reminders.app.",
@@ -172,6 +313,8 @@ class ListRemindersAction(BaseAction):
             "properties": {
                 "limit": {
                     "type": "integer",
+                    "minimum": 1,
+                    "maximum": 50,
                     "description": "Maximum number of reminders to fetch (default: 5).",
                 }
             },

@@ -149,6 +149,11 @@ class _EventRelay(QWidget if HAS_PYSIDE else object):  # type: ignore
             if msg:
                 self.notification.emit(msg)
 
+    def on_error(self, event: Event) -> None:
+        if HAS_PYSIDE:
+            message = event.payload.get("error", "Prixy encountered an error.")
+            self.notification.emit(str(message))
+
 
 # ── Chat bubble ────────────────────────────────────────────────────────────────
 
@@ -219,6 +224,7 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
         self._drag_pos: Optional[QPoint] = None
         self._confirmation_dialog = None
         self._confirmation_closed_by_brain = False
+        self._shutdown_started = False
 
         # ── Window flags ───────────────────────────────────────────────────
         self.setWindowTitle("Prixy")
@@ -248,6 +254,7 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
         bus.subscribe(EventType.ACTION_CONFIRMED, self._close_confirmation_from_voice)
         bus.subscribe(EventType.ACTION_CANCELLED, self._close_confirmation_from_voice)
         bus.subscribe(EventType.SYSTEM_NOTIFICATION, self._relay.on_notification)
+        bus.subscribe(EventType.ERROR_OCCURRED, self._relay.on_error)
 
         logger.info("PrixyMainWindow initialised")
 
@@ -574,14 +581,25 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
 
     def _on_close(self) -> None:
         """Gracefully stop the backend before quitting."""
-        if self._app_core:
-            try:
-                loop = asyncio.get_event_loop()
-                if loop.is_running():
-                    loop.call_soon_threadsafe(asyncio.ensure_future, self._app_core.stop())
-            except Exception:
-                pass
-        QApplication.quit()
+        if self._shutdown_started:
+            return
+        self._shutdown_started = True
+        if not self._app_core:
+            QApplication.quit()
+            return
+        try:
+            asyncio.get_running_loop().create_task(self._shutdown_and_quit())
+        except RuntimeError:
+            logger.exception("No running asyncio loop; quitting without async backend cleanup.")
+            QApplication.quit()
+
+    async def _shutdown_and_quit(self) -> None:
+        try:
+            await self._app_core.stop()
+        except Exception:
+            logger.exception("Backend shutdown failed while closing the main window.")
+        finally:
+            QApplication.quit()
 
     def _scroll_to_bottom(self) -> None:
         """Auto-scroll conversation to the latest message."""

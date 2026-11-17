@@ -41,12 +41,31 @@ WMO_WEATHER_CODES = {
 }
 
 
+class AmbiguousLocationError(Exception):
+    """Raised when geocoding returns multiple distinct geographical candidates."""
+
+    def __init__(self, query: str, candidates: list[dict[str, Any]]) -> None:
+        self.query = query
+        self.candidates = candidates
+        self.candidates_display: list[str] = []
+        for c in candidates:
+            parts = [c.get("name")]
+            if c.get("admin1"):
+                parts.append(c["admin1"])
+            if c.get("country"):
+                parts.append(c["country"])
+            self.candidates_display.append(", ".join(parts))
+        super().__init__(
+            f"Multiple locations match '{query}': {'; '.join(self.candidates_display)}. Please specify country or region."
+        )
+
+
 async def fetch_weather_for_location(city: str) -> dict[str, Any]:
     """Fetch live weather metrics for a named city via Open-Meteo."""
     loop = asyncio.get_running_loop()
 
-    # 1. Geocode city name to lat/lon
-    geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(city)}&count=1&language=en&format=json"
+    # 1. Geocode city name to lat/lon with count=5 to detect ambiguities
+    geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(city)}&count=5&language=en&format=json"
 
     def _get_json(url: str) -> dict[str, Any]:
         req = urllib.request.Request(url, headers={"User-Agent": "Prixy-Assistant/1.0"})
@@ -58,10 +77,29 @@ async def fetch_weather_for_location(city: str) -> dict[str, Any]:
     if not results:
         raise ValueError(f"Could not find coordinates for '{city}'.")
 
+    # If the user did not specify state/country with a comma, check for distinct candidates
+    if "," not in city and len(results) > 1:
+        distinct_places = []
+        seen = set()
+        for r in results:
+            country = r.get("country", "")
+            admin1 = r.get("admin1", "")
+            key = (country, admin1)
+            if key not in seen:
+                seen.add(key)
+                distinct_places.append(r)
+        if len(distinct_places) >= 2:
+            raise AmbiguousLocationError(city, distinct_places)
+
     top = results[0]
     lat = top["latitude"]
     lon = top["longitude"]
-    location_name = f"{top.get('name', city)}, {top.get('country', '')}".strip(" ,")
+    location_parts = [top.get("name", city)]
+    if top.get("admin1"):
+        location_parts.append(top["admin1"])
+    if top.get("country"):
+        location_parts.append(top["country"])
+    location_name = ", ".join(location_parts)
 
     # 2. Fetch current weather
     weather_url = (
@@ -123,6 +161,12 @@ class GetWeatherAction(BaseAction):
         location = params.get("location", "").strip() or "San Francisco"
 
         if self.mock_mode:
+            # Simulate ambiguity for testing common unqualified names
+            if location.lower() in ("paris", "springfield", "cambridge", "ambiguous") and "," not in location:
+                candidates = [f"{location.capitalize()}, France", f"{location.capitalize()}, Texas, United States"]
+                msg = f"I found multiple locations matching '{location}': {', '.join(candidates)}. Which one would you like the weather for?"
+                return ActionResult.fail(error="Ambiguous location query", message=msg)
+
             mock_data = {
                 "location": location,
                 "temperature": 21.5,
@@ -138,6 +182,11 @@ class GetWeatherAction(BaseAction):
             w = await fetch_weather_for_location(location)
             msg = f"In {w['location']}, it's currently {w['temperature']}°C ({w['condition']}) with a feels-like of {w['feels_like']}°C."
             return ActionResult.ok(data=w, message=msg)
+        except AmbiguousLocationError as ale:
+            logger.info(f"Ambiguous weather location query for '{location}': {ale}")
+            candidates_str = ", ".join(ale.candidates_display[:4])
+            msg = f"I found multiple locations matching '{location}': {candidates_str}. Which one would you like the weather for?"
+            return ActionResult.fail(error="Ambiguous location query", message=msg)
         except Exception as e:
             logger.warning(f"Could not fetch weather: {e}")
             fallback_msg = f"I couldn't retrieve the live weather for {location} right now."
