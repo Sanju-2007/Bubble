@@ -95,12 +95,36 @@ class DialogueContext:
         self._prune()
 
     def _prune(self) -> None:
-        """Keep the conversation history within the configured turn limit."""
-        # Calculate maximum messages to retain (each turn can be user + assistant + tools)
+        """Keep the conversation history within the configured turn limit.
+
+        Pruning removes complete turns (starting from the oldest user message)
+        and preserves atomic tool-call groups to ensure the message payload
+        sent to the LLM is never malformed.
+        """
         max_messages = self.max_turns * 3
-        if len(self._history) > max_messages:
-            excess = len(self._history) - max_messages
-            self._history = self._history[excess:]
+        if len(self._history) <= max_messages and self.turn_count <= self.max_turns:
+            return
+
+        # Find all user message boundaries
+        user_indices = [i for i, msg in enumerate(self._history) if msg.role == MessageRole.USER]
+        if not user_indices:
+            self._history.clear()
+            return
+
+        # Prune oldest complete turns until within bounds or down to 1 turn
+        while len(user_indices) > 1 and (len(self._history) > max_messages or len(user_indices) > self.max_turns):
+            # Prune everything up to the next user turn
+            next_user_idx = user_indices[1]
+            self._history = self._history[next_user_idx:]
+            user_indices = [i for i, msg in enumerate(self._history) if msg.role == MessageRole.USER]
+
+        # Safety check: history must begin with a user message
+        if self._history and self._history[0].role != MessageRole.USER:
+            first_user = next((i for i, m in enumerate(self._history) if m.role == MessageRole.USER), None)
+            if first_user is not None:
+                self._history = self._history[first_user:]
+            else:
+                self._history.clear()
 
     def get_messages_for_api(self) -> list[dict[str, Any]]:
         """Return the complete message payload ready for OpenAI Chat Completions."""

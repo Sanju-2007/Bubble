@@ -54,6 +54,21 @@ class TestSTT(unittest.IsolatedAsyncioTestCase):
         transcript = await manager.transcribe(b"dummy")
         self.assertEqual(transcript, "Local fallback transcript")
 
+    async def test_macos_speech_stt_kills_process_on_timeout(self) -> None:
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock, patch
+        engine = MacOSSpeech_STT()
+        mock_proc = MagicMock()
+        mock_proc.returncode = None
+        mock_proc.communicate = AsyncMock(side_effect=asyncio.TimeoutError())
+        mock_proc.kill = MagicMock()
+
+        with patch.object(engine, "is_available", return_value=True), \
+             patch("asyncio.create_subprocess_exec", AsyncMock(return_value=mock_proc)):
+            with self.assertRaises(TimeoutError):
+                await engine.transcribe(b"fake_wav")
+            mock_proc.kill.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

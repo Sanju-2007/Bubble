@@ -21,7 +21,13 @@ from prixy.config.settings import get_settings
 from prixy.core.logging import get_logger
 
 try:
-    from openai import AsyncOpenAI, APIStatusError, APITimeoutError, RateLimitError
+    from openai import (
+        AsyncOpenAI,
+        APIConnectionError,
+        APIStatusError,
+        APITimeoutError,
+        RateLimitError,
+    )
     HAS_OPENAI = True
 except ImportError:
     HAS_OPENAI = False
@@ -62,12 +68,12 @@ class BaseLLMClient(ABC):
 
 
 def _is_retriable(exc: Exception) -> bool:
-    """Return True for transient errors worth retrying (rate limit, server errors)."""
+    """Return True for transient errors worth retrying (rate limit, server errors, network connection drops)."""
+    if isinstance(exc, (ConnectionError, TimeoutError, asyncio.TimeoutError)):
+        return True
     if not HAS_OPENAI:
         return False
-    if isinstance(exc, RateLimitError):
-        return True
-    if isinstance(exc, APITimeoutError):
+    if isinstance(exc, (RateLimitError, APITimeoutError, APIConnectionError)):
         return True
     if isinstance(exc, APIStatusError) and exc.status_code >= 500:
         return True

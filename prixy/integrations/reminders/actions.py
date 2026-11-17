@@ -30,8 +30,27 @@ def _escape_applescript_string(value: str) -> str:
     )
 
 
+WEEKDAYS = {
+    "monday": 0,
+    "tuesday": 1,
+    "wednesday": 2,
+    "thursday": 3,
+    "friday": 4,
+    "saturday": 5,
+    "sunday": 6,
+}
+
+
 def parse_reminder_due_date(raw: str, now: Optional[datetime.datetime] = None) -> Optional[datetime.datetime]:
-    """Parse reminder due date and time expressions into a datetime object."""
+    """Parse reminder due date and time expressions into a datetime object.
+
+    Handles:
+      • ISO formats: '2026-11-17 17:00:00', '2026-11-18'
+      • Natural days: 'tomorrow', 'today', 'tomorrow morning', 'tonight'
+      • Specific times: '5pm', '17:30', '9:15 am'
+      • Combinations: 'tomorrow at 5pm', 'today at 6:30 pm'
+      • Weekdays: 'on Monday at 10am', 'Friday at 3pm', 'Saturday'
+    """
     if not raw or not raw.strip():
         return None
     raw = raw.strip()
@@ -53,35 +72,92 @@ def parse_reminder_due_date(raw: str, now: Optional[datetime.datetime] = None) -
         except ValueError:
             pass
 
-    # 2. Natural expressions: e.g. "5pm", "tomorrow at 9am", "today at 17:30"
     lower = raw.lower().strip()
     is_tomorrow = "tomorrow" in lower
     is_today = "today" in lower
-    time_part = lower.replace("tomorrow", "").replace("today", "").replace("at", "").strip()
 
-    m = re.match(r"^(\d{1,2})(?::(\d{2}))?(?::(\d{2}))?\s*(am|pm)?$", time_part)
-    if m:
-        hour = int(m.group(1))
+    # Check for weekday expressions
+    target_weekday: Optional[int] = None
+    for day_name, day_num in WEEKDAYS.items():
+        if re.search(rf"\b{day_name}\b", lower):
+            target_weekday = day_num
+            lower = re.sub(rf"\b(on|next)?\s*{day_name}\b", "", lower).strip()
+            break
+
+    # Strip day & connector keywords to isolate time part
+    time_part = (
+        lower.replace("tomorrow", "")
+        .replace("today", "")
+        .replace("at", "")
+        .strip()
+    )
+
+    # Default times for named dayparts
+    hour = 9
+    minute = 0
+    second = 0
+    has_time = False
+
+    if not time_part:
+        # Bare day e.g. "tomorrow", "Friday" -> default to 9:00 AM
+        has_time = True
+        hour = 9
+        minute = 0
+    elif time_part in ("morning", "in the morning"):
+        has_time = True
+        hour = 9
+    elif time_part in ("afternoon", "in the afternoon", "noon", "midday"):
+        has_time = True
+        hour = 12 if "noon" in time_part or "midday" in time_part else 14
+    elif time_part in ("evening", "in the evening", "tonight"):
+        has_time = True
+        hour = 18
+    else:
+        m = re.match(r"^(\d{1,2})(?::(\d{1,2}))?(?::(\d{1,2}))?\s*(am|pm)?$", time_part)
+        if not m:
+            return None
+
+        has_time = True
+        raw_hour = int(m.group(1))
         minute = int(m.group(2) or 0)
         second = int(m.group(3) or 0)
         meridiem = m.group(4)
 
-        if meridiem == "pm" and hour < 12:
-            hour += 12
-        elif meridiem == "am" and hour == 12:
-            hour = 0
+        # Range validation
+        if meridiem in ("am", "pm"):
+            if not 1 <= raw_hour <= 12:
+                raise ValueError(f"Invalid hour '{raw_hour}'. With AM/PM, hours must be between 1 and 12.")
+            hour = 0 if (meridiem == "am" and raw_hour == 12) else (raw_hour + 12 if (meridiem == "pm" and raw_hour < 12) else raw_hour)
+        else:
+            if not 0 <= raw_hour <= 23:
+                raise ValueError(f"Invalid hour '{raw_hour}'. Hours must be between 0 and 23.")
+            hour = raw_hour
 
-        target_date = now.date()
-        if is_tomorrow:
-            target_date += datetime.timedelta(days=1)
-        elif not is_today:
+        if not 0 <= minute <= 59:
+            raise ValueError(f"Invalid minute '{minute}'. Minutes must be between 0 and 59.")
+        if not 0 <= second <= 59:
+            raise ValueError(f"Invalid second '{second}'. Seconds must be between 0 and 59.")
+
+    if not has_time:
+        return None
+
+    # Calculate target date
+    target_date = now.date()
+    if is_tomorrow:
+        target_date += datetime.timedelta(days=1)
+    elif target_weekday is not None:
+        days_ahead = (target_weekday - now.weekday()) % 7
+        if days_ahead == 0:
             cand = datetime.datetime(target_date.year, target_date.month, target_date.day, hour, minute, second)
             if cand <= now:
-                target_date += datetime.timedelta(days=1)
+                days_ahead = 7
+        target_date += datetime.timedelta(days=days_ahead)
+    elif not is_today:
+        cand = datetime.datetime(target_date.year, target_date.month, target_date.day, hour, minute, second)
+        if cand <= now:
+            target_date += datetime.timedelta(days=1)
 
-        return datetime.datetime(target_date.year, target_date.month, target_date.day, hour, minute, second)
-
-    return None
+    return datetime.datetime(target_date.year, target_date.month, target_date.day, hour, minute, second)
 
 
 class RemindersAdapter:
@@ -260,11 +336,17 @@ class CreateReminderAction(BaseAction):
 
         due_dt = None
         if due_date_str:
-            due_dt = parse_reminder_due_date(due_date_str)
+            try:
+                due_dt = parse_reminder_due_date(due_date_str)
+            except ValueError as ve:
+                return ActionResult.fail(
+                    error=str(ve),
+                    message=f"I couldn't set that reminder time: {ve}. Please specify a valid time like '5pm' or 'tomorrow at 9am'.",
+                )
             if not due_dt:
                 return ActionResult.fail(
                     error=f"Could not parse due date or time '{due_date_str}'.",
-                    message=f"I couldn't understand the time '{due_date_str}'. Please specify a time like '5pm' or 'tomorrow at 9am'.",
+                    message=f"I couldn't understand the time '{due_date_str}'. Please specify a time like '5pm', 'tomorrow', or 'Friday at 3pm'.",
                 )
 
         success = await self.adapter.create_reminder(title, notes=notes or None, due_date=due_dt)

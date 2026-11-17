@@ -1,13 +1,17 @@
 """Unit tests for Apple Reminders and Weather integrations."""
 
 import unittest
+from unittest.mock import patch
 from prixy.actions.base import ActionContext
 from prixy.integrations.reminders.actions import (
     CreateReminderAction,
     ListRemindersAction,
     RemindersAdapter,
 )
-from prixy.integrations.weather.actions import GetWeatherAction
+from prixy.integrations.weather.actions import (
+    GetWeatherAction,
+    fetch_weather_for_location,
+)
 
 
 class TestRemindersAndWeather(unittest.IsolatedAsyncioTestCase):
@@ -37,6 +41,26 @@ class TestRemindersAndWeather(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Doctor appointment", res.message)
         self.assertIn("05:00 PM", res.message)
         self.assertIsNotNone(res.data["due_date"])
+
+    async def test_create_reminder_bare_tomorrow_and_weekday(self) -> None:
+        ctx = ActionContext()
+        res1 = await self.create_reminder_action.execute({"title": "Pick up dry cleaning", "due_date": "tomorrow"}, ctx)
+        self.assertTrue(res1.success)
+        self.assertIn("09:00 AM", res1.message)
+
+        res2 = await self.create_reminder_action.execute({"title": "Team sync", "due_date": "on Friday at 3pm"}, ctx)
+        self.assertTrue(res2.success)
+        self.assertIn("03:00 PM", res2.message)
+
+    async def test_create_reminder_with_out_of_range_time_gives_clear_error(self) -> None:
+        ctx = ActionContext()
+        res = await self.create_reminder_action.execute({"title": "Meeting", "due_date": "25:00"}, ctx)
+        self.assertFalse(res.success)
+        self.assertIn("Hours must be between 0 and 23", res.error)
+
+        res_min = await self.create_reminder_action.execute({"title": "Meeting", "due_date": "5:99 pm"}, ctx)
+        self.assertFalse(res_min.success)
+        self.assertIn("Minutes must be between 0 and 59", res_min.error)
 
     async def test_create_reminder_with_invalid_due_date_fails(self) -> None:
         ctx = ActionContext()
@@ -77,3 +101,42 @@ class TestRemindersAndWeather(unittest.IsolatedAsyncioTestCase):
         res = await self.weather_action.execute({"location": "Paris, France"}, ctx)
         self.assertTrue(res.success)
         self.assertEqual(res.data["location"], "Paris, France")
+
+    async def test_weather_unknown_wmo_code_and_missing_temperature(self) -> None:
+        geocode_payload = {
+            "results": [{"name": "Tokyo", "latitude": 35.68, "longitude": 139.76, "country": "Japan"}]
+        }
+        unknown_code_payload = {
+            "current": {
+                "weather_code": 999,
+                "temperature_2m": 18.2,
+                "apparent_temperature": 17.5,
+                "relative_humidity_2m": 60,
+                "wind_speed_10m": 5.0,
+            }
+        }
+        missing_temp_payload = {
+            "current": {
+                "weather_code": 0,
+                "apparent_temperature": 17.5,
+            }
+        }
+
+        # 1. Test unknown WMO code is truthfully preserved as "Unknown condition (code 999)"
+        with patch("prixy.integrations.weather.actions._get_json", side_effect=[geocode_payload, unknown_code_payload]):
+            data = await fetch_weather_for_location("Tokyo")
+            self.assertEqual(data["condition"], "Unknown condition (code 999)")
+            self.assertEqual(data["temperature"], 18.2)
+
+        # 2. Test missing temperature raises ValueError and fails safely in action
+        with patch("prixy.integrations.weather.actions._get_json", side_effect=[geocode_payload, missing_temp_payload]):
+            with self.assertRaises(ValueError) as ctx_err:
+                await fetch_weather_for_location("Tokyo")
+            self.assertIn("temperature missing", str(ctx_err.exception))
+
+        live_action = GetWeatherAction(mock_mode=False)
+        ctx = ActionContext()
+        with patch("prixy.integrations.weather.actions._get_json", side_effect=[geocode_payload, missing_temp_payload]):
+            res = await live_action.execute({"location": "Tokyo"}, ctx)
+            self.assertFalse(res.success)
+            self.assertIn("temperature missing", res.error)

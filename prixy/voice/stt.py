@@ -167,6 +167,7 @@ class MacOSSpeech_STT(STTEngine):
             tf.write(audio_wav_bytes)
             temp_path = tf.name
 
+        proc = None
         try:
             locale = "en-US"
             proc = await asyncio.create_subprocess_exec(
@@ -176,7 +177,18 @@ class MacOSSpeech_STT(STTEngine):
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+            try:
+                stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+            except asyncio.TimeoutError:
+                if proc is not None and proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                    await proc.communicate()
+                logger.warning("macOS on-device STT timed out after 12s.")
+                raise TimeoutError("macOS on-device speech recognition timed out.")
+
             if proc.returncode != 0:
                 err_msg = stderr.decode("utf-8").strip() if stderr else f"exit code {proc.returncode}"
                 raise RuntimeError(f"macOS speech recognition binary error: {err_msg}")
@@ -184,9 +196,6 @@ class MacOSSpeech_STT(STTEngine):
             if transcript:
                 logger.info(f"macOS on-device STT recognized: \"{transcript}\"")
             return transcript
-        except asyncio.TimeoutError:
-            logger.warning("macOS on-device STT timed out after 12s.")
-            raise TimeoutError("macOS on-device speech recognition timed out.")
         finally:
             try:
                 os.unlink(temp_path)

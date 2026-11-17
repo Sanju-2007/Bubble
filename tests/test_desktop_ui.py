@@ -294,6 +294,39 @@ class TestSystemTray(unittest.TestCase):
         mock_window.hide.assert_called_once()
 
 
+@unittest.skipUnless(HAS_PYSIDE, "PySide6 not installed — skipping desktop UI tests")
+class TestMainWindowLifecycle(unittest.TestCase):
+    """Test PrixyMainWindow event subscription lifecycle and cleanup."""
+
+    def setUp(self):
+        self.app = _get_or_create_app()
+        self.windows = []
+
+    def tearDown(self):
+        for w in self.windows:
+            w.unsubscribe_event_listeners()
+            w.close()
+        self.windows.clear()
+        if self.app:
+            self.app.processEvents()
+
+    def test_main_window_unsubscribe_event_listeners_on_close(self):
+        from prixy.core.event_bus import get_event_bus
+        from prixy.desktop.main_window import PrixyMainWindow
+
+        bus = get_event_bus()
+        window = PrixyMainWindow(app_core=None)
+        self.windows.append(window)
+
+        # Assert subscriptions were registered
+        self.assertGreater(len(window._subscriptions), 0)
+        registered_types = [evt_type for evt_type, _ in window._subscriptions]
+
+        # Call unsubscribe
+        window.unsubscribe_event_listeners()
+        self.assertEqual(len(window._subscriptions), 0)
+
+
 if __name__ == "__main__":
     unittest.main()
 

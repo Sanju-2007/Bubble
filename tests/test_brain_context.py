@@ -67,6 +67,39 @@ class TestDialogueContext(unittest.TestCase):
         self.assertEqual(len(ctx.get_messages_for_api()), 1)
         self.assertEqual(ctx.turn_count, 0)
 
+    def test_pruning_preserves_atomic_tool_call_groups(self) -> None:
+        ctx = DialogueContext(max_turns=2)
+        # Turn 1: user + assistant tool call + tool result + assistant final
+        ctx.add_user_message("Query 1")
+        ctx.add_assistant_message(
+            content=None,
+            tool_calls=[{"id": "c1", "type": "function", "function": {"name": "f1", "arguments": "{}"}}],
+        )
+        ctx.add_tool_result("c1", "f1", '{"res": 1}')
+        ctx.add_assistant_message("Result 1")
+
+        # Turn 2: user + assistant tool call + tool result + assistant final
+        ctx.add_user_message("Query 2")
+        ctx.add_assistant_message(
+            content=None,
+            tool_calls=[{"id": "c2", "type": "function", "function": {"name": "f2", "arguments": "{}"}}],
+        )
+        ctx.add_tool_result("c2", "f2", '{"res": 2}')
+        ctx.add_assistant_message("Result 2")
+
+        # Turn 3: simple user + assistant
+        ctx.add_user_message("Query 3")
+        ctx.add_assistant_message("Result 3")
+
+        msgs = ctx.get_messages_for_api()
+        # First message after system prompt must be a User message
+        self.assertEqual(msgs[1]["role"], "user")
+        # Ensure no tool message exists without preceding assistant tool_calls
+        for i, m in enumerate(msgs[1:], start=1):
+            if m["role"] == "tool":
+                self.assertEqual(msgs[i-1]["role"], "assistant")
+                self.assertIsNotNone(msgs[i-1].get("tool_calls"))
+
 
 if __name__ == "__main__":
     unittest.main()

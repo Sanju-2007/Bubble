@@ -145,6 +145,7 @@ class PrixyApplication:
             event_bus=self.event_bus,
             action_registry=self.action_registry,
             voice_pipeline=self.voice_pipeline,
+            memory_manager=self.memory,
         )
 
         self._is_running: bool = False
@@ -152,11 +153,6 @@ class PrixyApplication:
 
     async def process_user_text(self, text: str) -> str:
         """Process a text command directly through the AI Brain."""
-        # Inject current memory context into system prompt
-        mem_context = self.memory.get_prompt_context()
-        if mem_context:
-            from prixy.brain.prompt_templates import get_system_prompt
-            self.brain.context.set_system_prompt(get_system_prompt(mem_context))
         return await self.brain.process_query(text)
 
     def register_builtin_actions(self) -> None:

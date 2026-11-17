@@ -176,6 +176,16 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         finally:
             self.adapter.mock_send_verified = True
 
+    async def test_contacts_load_failure_preserves_damaged_file(self) -> None:
+        damaged_file = Path(self.temp_dir.name) / "corrupt_contacts.json"
+        damaged_content = "{ this is invalid json content and must not be overwritten "
+        damaged_file.write_text(damaged_content, encoding="utf-8")
+
+        bad_manager = ContactBookManager(filepath=damaged_file)
+        self.assertEqual(bad_manager._contacts, [])
+        # The file on disk must remain strictly identical and not overwritten with []
+        self.assertEqual(damaged_file.read_text(encoding="utf-8"), damaged_content)
+
 
 if __name__ == "__main__":
     unittest.main()

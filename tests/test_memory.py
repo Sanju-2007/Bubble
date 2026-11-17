@@ -103,6 +103,26 @@ class TestMemorySystem(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(forget_res.success)
         self.assertEqual(len(self.manager.recall_memories()), 0)
 
+    def test_in_memory_sqlite_persists_schema_across_operations(self) -> None:
+        mem_storage = MemoryStorage(db_path=":memory:")
+        try:
+            # Operation 1: Save preference
+            mem_storage.set_preference("dark_mode", "true", "ui")
+            # Operation 2: Read preference (in previous implementation, this opened a new connection and failed)
+            val = mem_storage.get_preference("dark_mode")
+            self.assertEqual(val, "true")
+
+            # Operation 3: Insert memory
+            m_id = mem_storage.add_memory("Remember to buy milk", category="notes")
+            self.assertGreater(m_id, 0)
+
+            # Operation 4: Retrieve memory
+            memories = mem_storage.get_all_memories()
+            self.assertEqual(len(memories), 1)
+            self.assertEqual(memories[0]["memory_text"], "Remember to buy milk")
+        finally:
+            mem_storage.close()
+
 
 if __name__ == "__main__":
     unittest.main()

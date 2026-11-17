@@ -24,9 +24,18 @@ class MemoryStorage:
             self.db_path = ":memory:"
         else:
             self.db_path = Path(db_path)
+
+        self._in_memory_conn: Optional[sqlite3.Connection] = None
+        if self.db_path == ":memory:":
+            # Maintain a single persistent connection for in-memory SQLite so tables persist across operations
+            self._in_memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
+            self._in_memory_conn.row_factory = sqlite3.Row
+
         self._init_db()
 
     def _get_connection(self) -> sqlite3.Connection:
+        if self._in_memory_conn is not None:
+            return self._in_memory_conn
         if isinstance(self.db_path, Path):
             self.db_path.parent.mkdir(parents=True, exist_ok=True)
             conn = sqlite3.connect(self.db_path)
@@ -34,6 +43,15 @@ class MemoryStorage:
             conn = sqlite3.connect(self.db_path)
         conn.row_factory = sqlite3.Row
         return conn
+
+    def close(self) -> None:
+        """Close persistent connection if open."""
+        if self._in_memory_conn is not None:
+            try:
+                self._in_memory_conn.close()
+            except Exception:
+                pass
+            self._in_memory_conn = None
 
     def _init_db(self) -> None:
         """Create database tables if they do not exist."""

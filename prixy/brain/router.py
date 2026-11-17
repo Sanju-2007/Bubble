@@ -6,6 +6,7 @@ and the safety confirmation state machine.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from dataclasses import dataclass, field
@@ -48,12 +49,15 @@ class BrainCoordinator:
         action_registry: Optional[ActionRegistry] = None,
         event_bus: Optional[EventBus] = None,
         voice_pipeline: Optional[VoicePipeline] = None,
+        memory_manager: Optional[Any] = None,
     ) -> None:
         settings = get_settings()
         self.event_bus = event_bus or get_event_bus()
         self.action_registry = action_registry or get_action_registry()
         self.context = context or DialogueContext()
         self.voice_pipeline = voice_pipeline
+        self.memory_manager = memory_manager
+        self._query_lock = asyncio.Lock()
 
         if llm_client:
             self.llm_client = llm_client
@@ -83,38 +87,45 @@ class BrainCoordinator:
 
     async def process_query(self, user_query: str) -> str:
         """Process a natural language user query through the AI reasoning loop."""
-        query_clean = user_query.strip()
-        logger.info(f"Processing query: \"{query_clean}\"")
+        async with self._query_lock:
+            # Refresh system prompt with active memory context or clean prompt if cleared/disabled
+            if self.memory_manager is not None:
+                from prixy.brain.prompt_templates import get_system_prompt
+                mem_context = self.memory_manager.get_prompt_context() if self.memory_manager.is_enabled() else None
+                self.context.set_system_prompt(get_system_prompt(mem_context))
 
-        # 1. Check if we are waiting for user confirmation on a sensitive action
-        if self._pending_confirmation:
-            timeout = get_settings().whatsapp_confirmation_timeout_seconds
-            if time.monotonic() - self._pending_confirmation.created_at > timeout:
-                self._pending_confirmation = None
-                expired = "That confirmation expired. Please ask me again if you still want me to proceed."
-                await self._respond_to_user(expired)
-                return expired
-            return await self._handle_pending_confirmation(query_clean)
+            query_clean = user_query.strip()
+            logger.info(f"Processing query: \"{query_clean}\"")
 
-        # 2. Check for deterministic fast-path intents (music, whatsapp, system status)
-        fast_match = self.fast_router.match(query_clean)
-        if fast_match is not None:
-            fast_res = await self._handle_fast_match(query_clean, fast_match)
-            if fast_res is not None:
-                return fast_res
+            # 1. Check if we are waiting for user confirmation on a sensitive action
+            if self._pending_confirmation:
+                timeout = get_settings().whatsapp_confirmation_timeout_seconds
+                if time.monotonic() - self._pending_confirmation.created_at > timeout:
+                    self._pending_confirmation = None
+                    expired = "That confirmation expired. Please ask me again if you still want me to proceed."
+                    await self._respond_to_user(expired)
+                    return expired
+                return await self._handle_pending_confirmation(query_clean)
 
-        # 3. Append user utterance to conversation context
-        self.context.add_user_message(query_clean)
-        self.event_bus.publish(
-            Event(
-                event_type=EventType.THINKING_STARTED,
-                payload={"query": query_clean},
-                source="brain",
+            # 2. Check for deterministic fast-path intents (music, whatsapp, system status)
+            fast_match = self.fast_router.match(query_clean)
+            if fast_match is not None:
+                fast_res = await self._handle_fast_match(query_clean, fast_match)
+                if fast_res is not None:
+                    return fast_res
+
+            # 3. Append user utterance to conversation context
+            self.context.add_user_message(query_clean)
+            self.event_bus.publish(
+                Event(
+                    event_type=EventType.THINKING_STARTED,
+                    payload={"query": query_clean},
+                    source="brain",
+                )
             )
-        )
 
-        # 3. Reasoning & Tool Loop
-        return await self._run_reasoning_loop()
+            # 4. Reasoning & Tool Loop
+            return await self._run_reasoning_loop()
 
     async def _handle_fast_match(self, query: str, match: FastMatch) -> Optional[str]:
         """Execute a matched fast-path intent directly without LLM latency."""

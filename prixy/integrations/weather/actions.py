@@ -60,17 +60,18 @@ class AmbiguousLocationError(Exception):
         )
 
 
+def _get_json(url: str) -> dict[str, Any]:
+    req = urllib.request.Request(url, headers={"User-Agent": "Prixy-Assistant/1.0"})
+    with urllib.request.urlopen(req, timeout=5.0) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
 async def fetch_weather_for_location(city: str) -> dict[str, Any]:
     """Fetch live weather metrics for a named city via Open-Meteo."""
     loop = asyncio.get_running_loop()
 
     # 1. Geocode city name to lat/lon with count=5 to detect ambiguities
     geo_url = f"https://geocoding-api.open-meteo.com/v1/search?name={urllib.parse.quote(city)}&count=5&language=en&format=json"
-
-    def _get_json(url: str) -> dict[str, Any]:
-        req = urllib.request.Request(url, headers={"User-Agent": "Prixy-Assistant/1.0"})
-        with urllib.request.urlopen(req, timeout=5.0) as resp:
-            return json.loads(resp.read().decode("utf-8"))
 
     geo_data = await loop.run_in_executor(None, _get_json, geo_url)
     results = geo_data.get("results")
@@ -109,10 +110,21 @@ async def fetch_weather_for_location(city: str) -> dict[str, Any]:
     )
     data = await loop.run_in_executor(None, _get_json, weather_url)
     current = data.get("current", {})
+    if not current:
+        raise ValueError(f"No current weather metrics returned for '{location_name}'.")
 
-    code = current.get("weather_code", 0)
-    condition = WMO_WEATHER_CODES.get(code, "Clear")
+    code = current.get("weather_code")
+    if code is None:
+        condition = "Unknown condition"
+    elif code in WMO_WEATHER_CODES:
+        condition = WMO_WEATHER_CODES[code]
+    else:
+        condition = f"Unknown condition (code {code})"
+
     temp = current.get("temperature_2m")
+    if temp is None:
+        raise ValueError(f"Incomplete weather metrics received for '{location_name}' (temperature missing).")
+
     feels_like = current.get("apparent_temperature")
     humidity = current.get("relative_humidity_2m")
     wind = current.get("wind_speed_10m")
@@ -167,6 +179,12 @@ class GetWeatherAction(BaseAction):
                 msg = f"I found multiple locations matching '{location}': {', '.join(candidates)}. Which one would you like the weather for?"
                 return ActionResult.fail(error="Ambiguous location query", message=msg)
 
+            if location.lower() == "incomplete_weather":
+                return ActionResult.fail(
+                    error="Incomplete weather metrics received (temperature missing).",
+                    message="I couldn't retrieve complete weather data for that location.",
+                )
+
             mock_data = {
                 "location": location,
                 "temperature": 21.5,
@@ -180,7 +198,15 @@ class GetWeatherAction(BaseAction):
 
         try:
             w = await fetch_weather_for_location(location)
-            msg = f"In {w['location']}, it's currently {w['temperature']}°C ({w['condition']}) with a feels-like of {w['feels_like']}°C."
+            if w.get("temperature") is None:
+                return ActionResult.fail(
+                    error=f"Temperature data unavailable for {location}.",
+                    message=f"I couldn't retrieve the temperature for {location} right now.",
+                )
+            if w.get("feels_like") is not None:
+                msg = f"In {w['location']}, it's currently {w['temperature']}°C ({w['condition']}) with a feels-like of {w['feels_like']}°C."
+            else:
+                msg = f"In {w['location']}, it's currently {w['temperature']}°C ({w['condition']})."
             return ActionResult.ok(data=w, message=msg)
         except AmbiguousLocationError as ale:
             logger.info(f"Ambiguous weather location query for '{location}': {ale}")

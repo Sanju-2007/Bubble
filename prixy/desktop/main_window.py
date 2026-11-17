@@ -246,17 +246,39 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
         self._relay.confirmation_required.connect(self._show_confirmation)
         self._relay.notification.connect(self._show_notification)
 
+        self._subscriptions = [
+            (EventType.STATE_CHANGED, self._relay.on_state_changed),
+            (EventType.SPEECH_TRANSCRIBED, self._relay.on_transcription),
+            (EventType.LLM_RESPONSE_READY, self._relay.on_response_ready),
+            (EventType.ACTION_CONFIRMATION_REQUIRED, self._relay.on_confirmation_required),
+            (EventType.ACTION_CONFIRMED, self._close_confirmation_from_voice),
+            (EventType.ACTION_CANCELLED, self._close_confirmation_from_voice),
+            (EventType.SYSTEM_NOTIFICATION, self._relay.on_notification),
+            (EventType.ERROR_OCCURRED, self._relay.on_error),
+        ]
+
         bus = get_event_bus()
-        bus.subscribe(EventType.STATE_CHANGED, self._relay.on_state_changed)
-        bus.subscribe(EventType.SPEECH_TRANSCRIBED, self._relay.on_transcription)
-        bus.subscribe(EventType.LLM_RESPONSE_READY, self._relay.on_response_ready)
-        bus.subscribe(EventType.ACTION_CONFIRMATION_REQUIRED, self._relay.on_confirmation_required)
-        bus.subscribe(EventType.ACTION_CONFIRMED, self._close_confirmation_from_voice)
-        bus.subscribe(EventType.ACTION_CANCELLED, self._close_confirmation_from_voice)
-        bus.subscribe(EventType.SYSTEM_NOTIFICATION, self._relay.on_notification)
-        bus.subscribe(EventType.ERROR_OCCURRED, self._relay.on_error)
+        for evt_type, handler in self._subscriptions:
+            bus.subscribe(evt_type, handler)
 
         logger.info("PrixyMainWindow initialised")
+
+    def unsubscribe_event_listeners(self) -> None:
+        """Unsubscribe all listeners from the global event bus."""
+        bus = get_event_bus()
+        for evt_type, handler in getattr(self, "_subscriptions", []):
+            try:
+                bus.unsubscribe(evt_type, handler)
+            except Exception:
+                pass
+        self._subscriptions.clear()
+
+    def closeEvent(self, event) -> None:
+        """Release event bus subscriptions and stop widget timers upon window close."""
+        self.unsubscribe_event_listeners()
+        if hasattr(self, "_orb") and hasattr(self._orb, "_timer") and self._orb._timer.isActive():
+            self._orb._timer.stop()
+        super().closeEvent(event)
 
     # ══════════════════════════════════════════════════════════════════════
     #  UI construction

@@ -440,7 +440,7 @@ class SettingsPanel(QDialog):  # type: ignore
         mem_btn_row.addStretch()
         mem_layout.addLayout(mem_btn_row)
 
-        mem_note = QLabel("ℹ️  Memories are stored locally in an SQLite database. No data leaves your device.")
+        mem_note = QLabel("ℹ️  Memories are stored locally in an SQLite database on your Mac. When memory is enabled, active preferences are included in prompts sent to your configured AI provider.")
         mem_note.setWordWrap(True)
         mem_note.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; margin-top: 2px;")
         mem_layout.addWidget(mem_note)

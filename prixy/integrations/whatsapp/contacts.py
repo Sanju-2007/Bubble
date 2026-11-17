@@ -29,6 +29,8 @@ class ContactBookManager:
             try:
                 with open(self.filepath, "r", encoding="utf-8") as f:
                     data = json.load(f)
+                    if not isinstance(data, list):
+                        raise ValueError(f"Contacts JSON must be a list, got {type(data).__name__}")
                     self._contacts = [
                         Contact(
                             name=c["name"],
@@ -37,14 +39,19 @@ class ContactBookManager:
                             label=c.get("label", "Mobile"),
                         )
                         for c in data
+                        if isinstance(c, dict) and "name" in c
                     ]
                     logger.info(f"Loaded {len(self._contacts)} contacts from {self.filepath}")
                     return
             except Exception as e:
-                logger.error(f"Failed to load contacts file ({e}). Starting with default list.")
+                logger.error(
+                    f"Failed to load contacts file at {self.filepath} ({e}). "
+                    "Preserving original file intact to prevent data loss."
+                )
+                self._contacts = []
+                return
 
-        # Never ship placeholder identities or phone numbers: those can route
-        # real messages and calls to unrelated people.
+        # Initialize an empty contacts file only if none existed
         self._contacts = []
         self._save()
 

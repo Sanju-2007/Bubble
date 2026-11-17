@@ -132,6 +132,40 @@ class TestBrainCoordinator(unittest.IsolatedAsyncioTestCase):
 
         self.assertIn("Listening to your voice command.", received_responses)
 
+    async def test_overlapping_queries_serialized_by_lock(self) -> None:
+        active_queries = 0
+        max_concurrent = 0
+        original_generate = self.mock_llm.generate_response
+
+        async def slow_generate(*args: Any, **kwargs: Any) -> LLMResponse:
+            nonlocal active_queries, max_concurrent
+            active_queries += 1
+            max_concurrent = max(max_concurrent, active_queries)
+            await asyncio.sleep(0.02)
+            res = await original_generate(*args, **kwargs)
+            active_queries -= 1
+            return res
+
+        self.mock_llm.generate_response = slow_generate  # type: ignore
+
+        self.mock_llm.queue_text("Response to query 1")
+        self.mock_llm.queue_text("Response to query 2")
+
+        res1, res2 = await asyncio.gather(
+            self.brain.process_query("Query 1"),
+            self.brain.process_query("Query 2"),
+        )
+
+        self.assertEqual(res1, "Response to query 1")
+        self.assertEqual(res2, "Response to query 2")
+        # Lock ensures maximum concurrent LLM completions is strictly 1
+        self.assertEqual(max_concurrent, 1)
+
+        # Context turns must be cleanly serialized
+        msgs = self.context.get_messages_for_api()
+        user_msgs = [m["content"] for m in msgs if m["role"] == "user"]
+        self.assertEqual(user_msgs, ["Query 1", "Query 2"])
+
 
 if __name__ == "__main__":
     unittest.main()

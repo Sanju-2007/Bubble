@@ -127,6 +127,14 @@ class TestLLMRetryBehaviour(unittest.IsolatedAsyncioTestCase):
     def test_is_retriable_returns_false_for_value_error(self):
         self.assertFalse(_is_retriable(ValueError("bad input")))
 
+    def test_is_retriable_returns_true_for_connection_error(self):
+        self.assertTrue(_is_retriable(ConnectionError("Network disconnected")))
+        try:
+            from openai import APIConnectionError
+            self.assertTrue(_is_retriable(APIConnectionError(request=MagicMock())))
+        except ImportError:
+            pass
+
 
 # ── STT failure handling ───────────────────────────────────────────────────────
 

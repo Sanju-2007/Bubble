@@ -233,21 +233,24 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
                     key code 36 -- Return key
                     delay 0.5
 
-                    -- Verification: Check that input field was cleared or message appears in chat
+                    -- Verification: Check that message appears in chat or input field was affirmatively cleared
                     try
                         set currentDraft to ""
+                        set foundActiveField to false
                         try
                             set activeField to (first text area whose focused is true)
                             set currentDraft to value of activeField as text
+                            set foundActiveField to true
                         on error
                             try
                                 set activeField to (first text field whose focused is true)
                                 set currentDraft to value of activeField as text
+                                set foundActiveField to true
                             end try
                         end try
 
                         -- If draft is still in the active input box, Return failed to dispatch
-                        if currentDraft is not "" and currentDraft is not "missing value" and currentDraft contains "{safe_msg_sample}" then
+                        if foundActiveField and currentDraft is not "" and currentDraft is not "missing value" and currentDraft contains "{safe_msg_sample}" then
                             return "failed_input_not_cleared"
                         end if
 
@@ -257,15 +260,17 @@ class MacOSWhatsAppAdapter(WhatsAppAdapter):
                             return "verified_sent"
                         end if
 
-                        -- If the input field was emptied, the message dispatched
-                        if currentDraft is "" or currentDraft is "missing value" then
+                        -- If we found an active input field and it was affirmatively cleared
+                        if foundActiveField and (currentDraft is "" or currentDraft is "missing value") then
                             return "verified_sent"
                         end if
+
+                        return "unverified"
                     on error
-                        -- Fallback for non-standard accessibility trees
+                        -- Treat inaccessible or ambiguous UI state as unverified (fail closed)
                         return "unverified"
                     end try
-                    return "verified_sent"
+                    return "unverified"
                 end tell
             end tell
             """
