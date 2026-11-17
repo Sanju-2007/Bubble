@@ -13,6 +13,16 @@ from prixy.memory.storage import MemoryStorage
 logger = get_logger("memory.manager")
 
 
+class CallableBool(int):
+    """Boolean-compatible integer that is also callable to prevent TypeError if called as a method."""
+
+    def __call__(self) -> bool:
+        return bool(self != 0)
+
+    def __bool__(self) -> bool:
+        return self != 0
+
+
 class MemoryManager:
     """Manages personal user preferences, persistent facts, and task history with privacy controls."""
 
@@ -23,12 +33,13 @@ class MemoryManager:
     ) -> None:
         settings = get_settings()
         self.storage = storage or MemoryStorage()
-        self.is_enabled = is_enabled if is_enabled is not None else settings.memory_enabled
+        raw_enabled = is_enabled if is_enabled is not None else settings.memory_enabled
+        self.is_enabled: CallableBool = CallableBool(1 if raw_enabled else 0)
 
     def set_enabled(self, enabled: bool) -> None:
         """Globally enable or disable long-term memory."""
-        self.is_enabled = enabled
-        logger.info(f"Memory system enabled: {enabled}")
+        self.is_enabled = CallableBool(1 if enabled else 0)
+        logger.info(f"Memory system enabled: {bool(enabled)}")
 
     # --- Facts & Knowledge ---
     def remember_fact(self, text: str, category: str = "general") -> int:

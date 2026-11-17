@@ -91,7 +91,12 @@ class BrainCoordinator:
             # Refresh system prompt with active memory context or clean prompt if cleared/disabled
             if self.memory_manager is not None:
                 from prixy.brain.prompt_templates import get_system_prompt
-                mem_context = self.memory_manager.get_prompt_context() if self.memory_manager.is_enabled() else None
+                is_mem_enabled = (
+                    self.memory_manager.is_enabled()
+                    if callable(getattr(self.memory_manager, "is_enabled", None))
+                    else bool(getattr(self.memory_manager, "is_enabled", False))
+                )
+                mem_context = self.memory_manager.get_prompt_context() if is_mem_enabled else None
                 self.context.set_system_prompt(get_system_prompt(mem_context))
 
             query_clean = user_query.strip()
@@ -184,8 +189,19 @@ class BrainCoordinator:
             result_str = json.dumps(result.data or {"status": result.message})
             self.context.add_tool_result(pending.tool_call_id, pending.action_name, result_str)
 
-            # Re-query LLM so it acknowledges the confirmed action naturally
-            return await self._run_reasoning_loop()
+            # Re-query LLM so it acknowledges the confirmed action naturally, falling back to direct action message if LLM fails
+            try:
+                llm_response = await self._run_reasoning_loop()
+                if "I can't process that yet" in llm_response and result.success and result.message:
+                    self.context.add_assistant_message(result.message)
+                    await self._respond_to_user(result.message)
+                    return result.message
+                return llm_response
+            except Exception:
+                fallback_msg = result.message or ("Done." if result.success else f"Error: {result.error}")
+                self.context.add_assistant_message(fallback_msg)
+                await self._respond_to_user(fallback_msg)
+                return fallback_msg
 
         elif normalized in NEGATIVE_RESPONSES or first_word in {"no", "nope", "cancel", "stop", "abort"} or normalized.startswith(("never mind", "nevermind")):
             # User declined or cancelled

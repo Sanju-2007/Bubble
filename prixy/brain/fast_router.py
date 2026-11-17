@@ -54,6 +54,33 @@ class FastIntentRouter:
         # Clean punctuation and lowercase
         normalized = raw.lower().strip(" .!?,")
 
+        # Strip wake phrases / assistant prefixes (e.g. "hey prixy, ", "prixy, ", "hey siri, ")
+        stripped_prefix = re.sub(
+            r"^(?:(?:hey|hi|hello|ok|okay)\s+)?(?:prixy|siri|assistant)[,\s]*",
+            "",
+            normalized,
+        ).strip(" .!?,")
+
+        # If user just spoke the wake phrase alone (e.g. "Hey Prixy", "Prixy")
+        if not stripped_prefix and normalized in {
+            "hey prixy",
+            "prixy",
+            "hi prixy",
+            "hello prixy",
+            "ok prixy",
+            "okay prixy",
+            "hey siri",
+            "siri",
+        }:
+            return self._valid(FastMatch(
+                action_name="speak_text",
+                params={"text": "I'm listening."},
+                success_response="I'm listening.",
+            ))
+
+        if stripped_prefix:
+            normalized = stripped_prefix
+
         # ── 1. Music Playback State Controls ──────────────────────────────
         if normalized in {
             "pause",
@@ -245,6 +272,20 @@ class FastIntentRouter:
                 return self._valid(FastMatch(
                     action_name="initiate_whatsapp_call",
                     params={"contact_name": contact},
+                ))
+
+        # ── 7a. Send WhatsApp Message ─────────────────────────────────────
+        msg_match = re.match(
+            r"^(?:please\s+)?(?:send\s+(?:a\s+)?(?:whatsapp\s+)?message\s+to|message|text)\s+(?P<contact>[A-Za-z0-9\s]+?)(?:\s+on\s+whatsapp)?\s+(?:saying|that|with)\s+(?P<message>.+)$",
+            normalized,
+        )
+        if msg_match:
+            contact = msg_match.group("contact").strip()
+            msg = msg_match.group("message").strip()
+            if contact and msg:
+                return self._valid(FastMatch(
+                    action_name="send_whatsapp_message",
+                    params={"contact_name": contact, "message": msg},
                 ))
 
         # ── 7b. Contacts Sync ─────────────────────────────────────────────

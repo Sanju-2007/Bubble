@@ -51,6 +51,8 @@ class TestFastIntentRouter(unittest.IsolatedAsyncioTestCase):
         self.registry.register(DummyAction("list_reminders"))
         self.registry.register(DummyAction("get_weather"))
         self.registry.register(DummyAction("sync_contacts"))
+        self.registry.register(DummyAction("speak_text"))
+        self.registry.register(DummyAction("send_whatsapp_message"))
         self.router = FastIntentRouter(self.registry)
 
     def test_music_controls_matching(self) -> None:
@@ -169,6 +171,30 @@ class TestFastIntentRouter(unittest.IsolatedAsyncioTestCase):
             m = self.router.match(phrase)
             self.assertIsNotNone(m, f"Failed on phrase: {phrase}")
             self.assertEqual(m.action_name, "sync_contacts")
+
+    def test_wake_word_prefix_stripping(self) -> None:
+        # User speaking naturally with "Hey Prixy" or "Prixy,"
+        m1 = self.router.match("Hey Prixy, call Ravi")
+        self.assertIsNotNone(m1)
+        self.assertEqual(m1.action_name, "initiate_whatsapp_call")
+        self.assertEqual(m1.params["contact_name"], "ravi")
+
+        m2 = self.router.match("Prixy, pause")
+        self.assertIsNotNone(m2)
+        self.assertEqual(m2.action_name, "control_music")
+        self.assertEqual(m2.params["command"], "pause")
+
+        m3 = self.router.match("Hey Prixy.")
+        self.assertIsNotNone(m3)
+        self.assertEqual(m3.action_name, "speak_text")
+        self.assertEqual(m3.params["text"], "I'm listening.")
+
+    def test_send_whatsapp_message_fast_match(self) -> None:
+        m = self.router.match("send a WhatsApp message to Ravi saying I'll be there soon")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.action_name, "send_whatsapp_message")
+        self.assertEqual(m.params["contact_name"], "ravi")
+        self.assertEqual(m.params["message"], "i'll be there soon")
 
     def test_unregistered_action_falls_back_to_none(self) -> None:
         # If play_music is unregistered, matching should return None
