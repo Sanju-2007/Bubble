@@ -51,6 +51,12 @@ def parse_arguments() -> argparse.Namespace:
         "--permissions", action="store_true", help="Audit and display macOS permissions (Microphone, Accessibility, Apple Music, WhatsApp)."
     )
     parser.add_argument(
+        "--add-contact",
+        nargs=2,
+        metavar=("NAME", "PHONE"),
+        help="Add a verified contact for WhatsApp calling and messaging (e.g. --add-contact Mom +1234567890).",
+    )
+    parser.add_argument(
         "--no-gui", action="store_true", help="Run headless (no desktop window)."
     )
     return parser.parse_args()
@@ -479,6 +485,19 @@ def main() -> None:
             sys.exit(asyncio.run(run_permissions()))
         except Exception as e:
             print(f"Permissions error: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.add_contact:
+        try:
+            name, phone = args.add_contact
+            from prixy.integrations.whatsapp.contacts import ContactBookManager
+            from prixy.integrations.whatsapp.base import Contact
+            mgr = ContactBookManager()
+            mgr.add_contact(Contact(name=name, phone_number=phone))
+            print(f"✓ Contact '{name}' ({phone}) added successfully to data/contacts.json")
+            sys.exit(0)
+        except Exception as e:
+            print(f"Error adding contact: {e}", file=sys.stderr)
             sys.exit(1)
 
     # CLI-only modes
