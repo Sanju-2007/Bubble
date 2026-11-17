@@ -32,7 +32,9 @@ try:
         QHBoxLayout,
         QLabel,
         QLineEdit,
+        QMessageBox,
         QPushButton,
+        QScrollArea,
         QVBoxLayout,
         QWidget,
     )
@@ -110,6 +112,197 @@ QCheckBox::indicator:checked {{
     border-color: {ACCENT_CYAN};
 }}
 """
+
+
+class DiagnosticsDialog(QDialog if HAS_PYSIDE else object):  # type: ignore
+    """Live system diagnostics modal for permissions and integrations."""
+
+    def __init__(self, parent=None) -> None:
+        if not HAS_PYSIDE:  # pragma: no cover
+            return
+        super().__init__(parent)
+        self.setWindowTitle("Prixy — System Diagnostics & Status")
+        self.setModal(True)
+        self.setMinimumWidth(440)
+        self.setStyleSheet(_DIALOG_QSS)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(14)
+
+        title = QLabel("🛡️  System & Integration Status")
+        title.setStyleSheet("font-size: 16px; font-weight: 700; color: #F0F6FC;")
+        layout.addWidget(title)
+
+        status_box = QGroupBox("Live Component Health")
+        status_layout = QVBoxLayout(status_box)
+        status_layout.setSpacing(8)
+
+        # 1. Microphone
+        try:
+            import sounddevice as sd
+            dev = sd.query_devices(kind="input")
+            name = dev.get("name", "Default") if isinstance(dev, dict) else "Available"
+            mic_text = f"✅  Microphone: {name}"
+        except Exception:
+            mic_text = "⚠️  Microphone: Permission or device check needed"
+        status_layout.addWidget(QLabel(mic_text))
+
+        # 2. Hotkey
+        status_layout.addWidget(QLabel("✅  Activation Hotkey: ⌘ + Shift + Space"))
+
+        # 3. Speech Engine
+        from prixy.voice.stt import MacOSSpeech_STT
+        settings = get_settings()
+        if MacOSSpeech_STT().is_available():
+            speech_info = "✅  Speech Recognition: macOS On-Device Neural (100% Private)"
+        elif settings.openai_api_key:
+            speech_info = f"✅  Speech Recognition: Cloud Whisper ({settings.stt_model})"
+        else:
+            speech_info = "⚠️  Speech Recognition: Needs provider key or on-device compiler"
+        status_layout.addWidget(QLabel(speech_info))
+
+        # 4. AI Provider
+        if settings.openai_api_key:
+            provider_info = f"✅  AI Intelligence: Configured ({settings.openai_model_chat})"
+        else:
+            provider_info = "⚠️  AI Intelligence: No API Key configured (Set in Settings)"
+        status_layout.addWidget(QLabel(provider_info))
+
+        # 5. Apple Music
+        import platform
+        from pathlib import Path
+        music_ready = platform.system() == "Darwin" and any(
+            Path(p).exists() for p in ("/System/Applications/Music.app", "/Applications/Music.app")
+        )
+        status_layout.addWidget(QLabel(
+            "✅  Apple Music: Installed & Automation Ready" if music_ready else "❌  Apple Music: Not detected"
+        ))
+
+        # 6. WhatsApp Desktop
+        wa_installed = platform.system() == "Darwin" and Path("/Applications/WhatsApp.app").exists()
+        from prixy.integrations.whatsapp.contacts import ContactBookManager
+        contacts_count = len(ContactBookManager().list_contacts())
+        status_layout.addWidget(QLabel(
+            f"✅  WhatsApp Desktop: Installed ({contacts_count} contacts configured)"
+            if wa_installed
+            else "❌  WhatsApp Desktop: Not detected"
+        ))
+
+        # 7. Reminders
+        rem_ready = platform.system() == "Darwin" and any(
+            Path(p).exists() for p in ("/System/Applications/Reminders.app", "/Applications/Reminders.app")
+        )
+        status_layout.addWidget(QLabel("✅  Apple Reminders: Ready" if rem_ready else "❌  Apple Reminders: Not detected"))
+
+        layout.addWidget(status_box)
+
+        ok_btn = QPushButton("Done")
+        ok_btn.setStyleSheet(f"background-color: {ACCENT_CYAN}; color: #000; font-weight: 700; border-radius: 8px; padding: 8px;")
+        ok_btn.clicked.connect(self.accept)
+        layout.addWidget(ok_btn)
+
+
+class MemoriesDialog(QDialog if HAS_PYSIDE else object):  # type: ignore
+    """Inspect and manage stored memories and preferences."""
+
+    def __init__(self, parent=None) -> None:
+        if not HAS_PYSIDE:  # pragma: no cover
+            return
+        super().__init__(parent)
+        self.setWindowTitle("Prixy — Manage Personal Memories")
+        self.setModal(True)
+        self.setMinimumWidth(440)
+        self.setMinimumHeight(350)
+        self.setStyleSheet(_DIALOG_QSS)
+
+        from prixy.memory.storage import MemoryStorage
+        self.storage = MemoryStorage()
+
+        self._build_ui()
+
+    def _build_ui(self) -> None:
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setSpacing(12)
+
+        title = QLabel("💾  Stored Facts & Preferences")
+        title.setStyleSheet("font-size: 16px; font-weight: 700; color: #F0F6FC;")
+        layout.addWidget(title)
+
+        subtitle = QLabel("Prixy remembers details you share in conversation. You can inspect or delete them anytime.")
+        subtitle.setWordWrap(True)
+        subtitle.setStyleSheet(f"font-size: 12px; color: {TEXT_MUTED};")
+        layout.addWidget(subtitle)
+
+        # Scroll Area for memories
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+        scroll.setStyleSheet(f"background-color: {BG_CARD}; border: 1px solid {BORDER_SUBTLE}; border-radius: 8px;")
+        self.scroll_widget = QWidget()
+        self.scroll_layout = QVBoxLayout(self.scroll_widget)
+        self.scroll_layout.setSpacing(6)
+        scroll.setWidget(self.scroll_widget)
+        layout.addWidget(scroll)
+
+        self._populate_memories()
+
+        # Bottom row: Clear All and Close
+        btn_row = QHBoxLayout()
+        clear_btn = QPushButton("Clear All Memories")
+        clear_btn.setStyleSheet("background-color: rgba(239, 68, 68, 0.2); color: #EF4444; border: 1px solid rgba(239, 68, 68, 0.4); border-radius: 6px; padding: 6px 12px;")
+        clear_btn.clicked.connect(self._clear_all)
+
+        close_btn = QPushButton("Done")
+        close_btn.setStyleSheet(f"background-color: {ACCENT_CYAN}; color: #000; font-weight: 700; border-radius: 6px; padding: 6px 16px;")
+        close_btn.clicked.connect(self.accept)
+
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch()
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def _populate_memories(self) -> None:
+        # Clear existing rows
+        while self.scroll_layout.count():
+            item = self.scroll_layout.takeAt(0)
+            if item.widget():
+                item.widget().deleteLater()
+
+        memories = self.storage.get_all_memories()
+        if not memories:
+            empty_lbl = QLabel("No memories stored yet. Prixy saves facts when you say 'Remember that…'")
+            empty_lbl.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 12px; padding: 12px;")
+            empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.scroll_layout.addWidget(empty_lbl)
+            return
+
+        for m in memories:
+            row = QWidget()
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(6, 4, 6, 4)
+
+            text_lbl = QLabel(f"• {m['memory_text']}")
+            text_lbl.setWordWrap(True)
+            text_lbl.setStyleSheet(f"color: {TEXT_PRIMARY}; font-size: 12px;")
+
+            del_btn = QPushButton("Delete")
+            del_btn.setFixedSize(55, 24)
+            del_btn.setStyleSheet("background-color: rgba(255, 255, 255, 0.08); color: #EF4444; border: none; border-radius: 4px; font-size: 11px;")
+            mem_id = m["id"]
+            del_btn.clicked.connect(lambda _, mid=mem_id: self._delete_item(mid))
+
+            row_layout.addWidget(text_lbl, stretch=1)
+            row_layout.addWidget(del_btn)
+            self.scroll_layout.addWidget(row)
+
+    def _delete_item(self, mem_id: int) -> None:
+        self.storage.delete_memory(mem_id)
+        self._populate_memories()
+
+    def _clear_all(self) -> None:
+        self.storage.clear_all_memories()
+        self._populate_memories()
 
 
 class SettingsPanel(QDialog):  # type: ignore
@@ -216,6 +409,22 @@ class SettingsPanel(QDialog):  # type: ignore
         voice_form.addRow("", self._wake_word_check)
         root.addWidget(voice_group)
 
+        # ── User Profile ───────────────────────────────────────────────────
+        profile_group = QGroupBox("User Profile & Personalization")
+        profile_form = QFormLayout(profile_group)
+        profile_form.setLabelAlignment(Qt.AlignmentFlag.AlignRight)
+        profile_form.setSpacing(10)
+
+        self._user_name_input = QLineEdit()
+        self._user_name_input.setPlaceholderText("Sanju")
+
+        self._user_details_input = QLineEdit()
+        self._user_details_input.setPlaceholderText("Loves pop music, uses WhatsApp and Apple Music")
+
+        profile_form.addRow("Your Name:", self._user_name_input)
+        profile_form.addRow("Context/Notes:", self._user_details_input)
+        root.addWidget(profile_group)
+
         # ── Memory Settings ────────────────────────────────────────────────
         mem_group = QGroupBox("Memory Settings")
         mem_layout = QVBoxLayout(mem_group)
@@ -223,11 +432,34 @@ class SettingsPanel(QDialog):  # type: ignore
         self._memory_check = QCheckBox("Enable long-term memory (stores preferences & facts)")
         mem_layout.addWidget(self._memory_check)
 
+        mem_btn_row = QHBoxLayout()
+        view_mem_btn = QPushButton("Manage Stored Memories…")
+        view_mem_btn.setStyleSheet(f"background-color: {BG_CARD}; color: {TEXT_PRIMARY}; border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; padding: 6px 12px; font-size: 12px;")
+        view_mem_btn.clicked.connect(lambda: MemoriesDialog(self).exec())
+        mem_btn_row.addWidget(view_mem_btn)
+        mem_btn_row.addStretch()
+        mem_layout.addLayout(mem_btn_row)
+
         mem_note = QLabel("ℹ️  Memories are stored locally in an SQLite database. No data leaves your device.")
         mem_note.setWordWrap(True)
         mem_note.setStyleSheet(f"color: {TEXT_MUTED}; font-size: 11px; margin-top: 2px;")
         mem_layout.addWidget(mem_note)
         root.addWidget(mem_group)
+
+        # ── System Diagnostics ─────────────────────────────────────────────
+        diag_group = QGroupBox("System Health & Permissions")
+        diag_layout = QHBoxLayout(diag_group)
+
+        diag_desc = QLabel("Check live microphone access, hotkey, and integration status.")
+        diag_desc.setStyleSheet(f"color: {TEXT_SECONDARY}; font-size: 12px;")
+
+        run_diag_btn = QPushButton("Run Live Diagnostics…")
+        run_diag_btn.setStyleSheet(f"background-color: {BG_CARD}; color: {ACCENT_CYAN}; border: 1px solid {BORDER_SUBTLE}; border-radius: 6px; padding: 6px 12px; font-size: 12px; font-weight: 600;")
+        run_diag_btn.clicked.connect(lambda: DiagnosticsDialog(self).exec())
+
+        diag_layout.addWidget(diag_desc, stretch=1)
+        diag_layout.addWidget(run_diag_btn)
+        root.addWidget(diag_group)
 
         # ── Buttons ────────────────────────────────────────────────────────
         btn_row = QHBoxLayout()
@@ -349,6 +581,10 @@ class SettingsPanel(QDialog):  # type: ignore
             getattr(self._settings, "memory_enabled", True)
         )
 
+        # Profile
+        self._user_name_input.setText(getattr(self._settings, "user_name", "Sanju"))
+        self._user_details_input.setText(getattr(self._settings, "user_details", ""))
+
     def _save(self) -> None:
         """Persist settings and close."""
         api_key = self._api_key_input.text().strip()
@@ -362,6 +598,11 @@ class SettingsPanel(QDialog):  # type: ignore
         self._settings.openai_base_url = base_url if base_url else None
         self._settings.openai_model_chat = self._model_combo.currentText()
         self._settings.voice_name = self._voice_combo.currentText()
+        user_name = self._user_name_input.text().strip() or "Sanju"
+        user_details = self._user_details_input.text().strip()
+        self._settings.user_name = user_name
+        self._settings.user_details = user_details
+
         if self._settings.openai_base_url and "groq.com" in self._settings.openai_base_url.lower() and self._settings.stt_model == "whisper-1":
             self._settings.stt_model = "whisper-large-v3-turbo"
 
@@ -372,6 +613,8 @@ class SettingsPanel(QDialog):  # type: ignore
             "OPENAI_MODEL_CHAT": self._settings.openai_model_chat,
             "PRIXY_VOICE": self._settings.voice_name,
             "PRIXY_STT_MODEL": self._settings.stt_model,
+            "USER_NAME": user_name,
+            "USER_DETAILS": user_details,
         }
         try:
             lines = env_file.read_text(encoding="utf-8").splitlines() if env_file.exists() else []

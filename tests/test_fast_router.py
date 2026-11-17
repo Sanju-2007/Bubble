@@ -47,6 +47,9 @@ class TestFastIntentRouter(unittest.IsolatedAsyncioTestCase):
         self.registry.register(DummyAction("end_whatsapp_call"))
         self.registry.register(DummyAction("initiate_whatsapp_call", risk=RiskLevel.HIGH, requires_confirm=True))
         self.registry.register(DummyAction("get_system_status"))
+        self.registry.register(DummyAction("create_reminder"))
+        self.registry.register(DummyAction("list_reminders"))
+        self.registry.register(DummyAction("get_weather"))
         self.router = FastIntentRouter(self.registry)
 
     def test_music_controls_matching(self) -> None:
@@ -149,6 +152,16 @@ class TestFastIntentRouter(unittest.IsolatedAsyncioTestCase):
         m = self.router.match("system status")
         self.assertIsNotNone(m)
         self.assertEqual(m.action_name, "get_system_status")
+
+    def test_reminders(self) -> None:
+        m = self.router.match("remind me to call Mom")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.action_name, "create_reminder")
+        self.assertEqual(m.params["title"], "call Mom")
+
+        m = self.router.match("show my reminders")
+        self.assertIsNotNone(m)
+        self.assertEqual(m.action_name, "list_reminders")
 
     def test_unregistered_action_falls_back_to_none(self) -> None:
         # If play_music is unregistered, matching should return None

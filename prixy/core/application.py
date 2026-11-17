@@ -185,6 +185,15 @@ class PrixyApplication:
         self.action_registry.register(RecallMemoriesAction(self.memory))
         self.action_registry.register(ForgetMemoryAction(self.memory))
 
+        # Apple Reminders Integration
+        from prixy.integrations.reminders.actions import CreateReminderAction, ListRemindersAction
+        self.action_registry.register(CreateReminderAction())
+        self.action_registry.register(ListRemindersAction())
+
+        # Live Weather Integration
+        from prixy.integrations.weather.actions import GetWeatherAction
+        self.action_registry.register(GetWeatherAction())
+
     def reload_ai_clients(self) -> None:
         """Apply changed provider credentials and models without restarting Prixy."""
         from prixy.brain.llm_client import OpenAILLMClient

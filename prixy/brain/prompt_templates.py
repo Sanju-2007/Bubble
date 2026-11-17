@@ -41,6 +41,13 @@ Permissions & Capabilities:
    - Open chats (tool: open_whatsapp_chat).
    - Look up contacts (tool: search_contacts).
    - If contact name is ambiguous (multiple matches), ask "{user_name}" which one they mean.
+
+3. Apple Reminders:
+   - Create reminders and to-dos (tool: create_reminder).
+   - List active reminders (tool: list_reminders).
+
+4. Live Weather:
+   - Check temperature, conditions, and forecasts for any city (tool: get_weather).
 """
 
 PRIXY_SYSTEM_PROMPT = SIRI_SYSTEM_PROMPT

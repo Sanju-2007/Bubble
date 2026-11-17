@@ -325,6 +325,22 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
         )
         min_btn.clicked.connect(self.showMinimized)
 
+        settings_btn = QPushButton("⚙")
+        settings_btn.setFixedSize(28, 28)
+        settings_btn.setStyleSheet(
+            f"""
+            QPushButton {{
+                background-color: rgba(255, 255, 255, 0.07);
+                color: {TEXT_SECONDARY};
+                border: none;
+                border-radius: 14px;
+                font-size: 14px;
+            }}
+            QPushButton:hover {{ background-color: rgba(255,255,255,0.14); color: {TEXT_PRIMARY}; }}
+            """
+        )
+        settings_btn.clicked.connect(self._open_settings)
+
         close_btn = QPushButton("×")
         close_btn.setFixedSize(28, 28)
         close_btn.setStyleSheet(
@@ -348,6 +364,8 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
         row.addSpacing(10)
         row.addWidget(self._status_bar_label)
         row.addStretch()
+        row.addWidget(settings_btn)
+        row.addSpacing(4)
         row.addWidget(min_btn)
         row.addSpacing(4)
         row.addWidget(close_btn)
@@ -508,6 +526,12 @@ class PrixyMainWindow(QMainWindow):  # type: ignore
     # ══════════════════════════════════════════════════════════════════════
     #  User interaction handlers
     # ══════════════════════════════════════════════════════════════════════
+
+    def _open_settings(self) -> None:
+        """Open the Prixy settings and diagnostics panel."""
+        from prixy.desktop.settings_panel import SettingsPanel
+        panel = SettingsPanel(parent=self)
+        panel.exec()
 
     def _on_orb_clicked(self) -> None:
         """Toggle voice listening when user clicks the orb."""

@@ -247,7 +247,34 @@ class FastIntentRouter:
                     params={"contact_name": contact},
                 ))
 
-        # ── 8. Play Specific Track or Playlist ────────────────────────────
+        # ── 8. Apple Reminders ────────────────────────────────────────────
+        if normalized in {
+            "show reminders",
+            "show my reminders",
+            "list reminders",
+            "what are my reminders",
+            "my reminders",
+            "get reminders",
+        }:
+            return self._valid(FastMatch(
+                action_name="list_reminders",
+                params={},
+            ))
+
+        remind_match = re.match(
+            r"^(?:please\s+)?remind\s+me\s+to\s+(?P<task>.+)$",
+            raw.strip(" .!?,"),
+            re.IGNORECASE,
+        )
+        if remind_match:
+            task = remind_match.group("task").strip()
+            if len(task) >= 2:
+                return self._valid(FastMatch(
+                    action_name="create_reminder",
+                    params={"title": task},
+                ))
+
+        # ── 9. Play Specific Track or Playlist ────────────────────────────
         # Skip conversational questions like "what do you play", "how to play", etc.
         is_question = raw.endswith("?") or any(
             normalized.startswith(q) for q in ("how ", "why ", "what ", "where ", "who ", "when ", "can you ", "could you ")
