@@ -174,16 +174,19 @@ class MacOSSpeech_STT(STTEngine):
                 temp_path,
                 locale,
                 stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.DEVNULL,
+                stderr=asyncio.subprocess.PIPE,
             )
-            stdout, _ = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+            stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=12.0)
+            if proc.returncode != 0:
+                err_msg = stderr.decode("utf-8").strip() if stderr else f"exit code {proc.returncode}"
+                raise RuntimeError(f"macOS speech recognition binary error: {err_msg}")
             transcript = stdout.decode("utf-8").strip()
             if transcript:
                 logger.info(f"macOS on-device STT recognized: \"{transcript}\"")
             return transcript
-        except Exception as e:
-            logger.warning(f"macOS on-device STT failed: {e}")
-            return ""
+        except asyncio.TimeoutError:
+            logger.warning("macOS on-device STT timed out after 12s.")
+            raise TimeoutError("macOS on-device speech recognition timed out.")
         finally:
             try:
                 os.unlink(temp_path)
@@ -217,9 +220,15 @@ class STTManager:
             self.engine = None
 
     async def transcribe(self, audio_wav_bytes: bytes, language: Optional[str] = None) -> str:
-        """Transcribe audio bytes using the configured engine with automatic fallback."""
+        """Transcribe audio bytes using the configured engine with automatic fallback.
+
+        Raises RuntimeError if transcription services encounter fatal errors.
+        Returns empty string only when audio was processed without error but contained no speech.
+        """
         if self.engine is None and self._local_engine is None:
             raise RuntimeError("Voice input needs a configured speech recognition provider or local macOS engine.")
+
+        errors: list[str] = []
 
         # 1. Try configured primary engine
         if self.engine is not None:
@@ -227,16 +236,25 @@ class STTManager:
                 res = await self.engine.transcribe(audio_wav_bytes, language=language)
                 if res:
                     return res
+                # res is empty string: check if local engine has a different interpretation
             except Exception as e:
+                errors.append(f"Primary ({type(self.engine).__name__}): {e}")
                 logger.warning(f"Primary STT failed ({e}). Checking local engine.")
 
         # 2. Try on-device macOS engine fallback if available and not already used
         if self._local_engine and self.engine != self._local_engine:
             try:
                 logger.info("Attempting on-device macOS speech recognition fallback.")
-                return await self._local_engine.transcribe(audio_wav_bytes, language=language)
+                res = await self._local_engine.transcribe(audio_wav_bytes, language=language)
+                if res:
+                    return res
             except Exception as le:
+                errors.append(f"Local fallback: {le}")
                 logger.error(f"Local STT fallback also failed: {le}")
+
+        # If any engines failed with errors and none produced a valid transcript, raise to notify caller
+        if errors and len(errors) >= (1 if (self._local_engine is None or self.engine == self._local_engine) else 2):
+            raise RuntimeError(f"All speech recognition engines failed: {'; '.join(errors)}")
 
         return ""
 

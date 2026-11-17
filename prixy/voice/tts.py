@@ -61,8 +61,11 @@ class MacOSSynthesisTTS(TTSEngine):
             cmd = ["say", "-v", self.voice, text]
 
         logger.info(f"macOS TTS speaking: \"{text[:60]}...\"")
+        word_count = len(text.split())
+        dynamic_timeout = max(30.0, word_count * 0.8 + 15.0)
+
         try:
-            # Run in a background thread with a safety timeout to prevent hanging
+            # Run in a background thread with an adaptive timeout based on utterance length
             loop = asyncio.get_running_loop()
             self._current_process = subprocess.Popen(
                 cmd,
@@ -71,12 +74,14 @@ class MacOSSynthesisTTS(TTSEngine):
             )
 
             def _wait_proc() -> None:
-                if self._current_process:
+                proc = self._current_process
+                if proc:
                     try:
-                        self._current_process.wait(timeout=5.0)
+                        proc.wait(timeout=dynamic_timeout)
                     except subprocess.TimeoutExpired:
+                        logger.warning(f"macOS speech synthesis timed out after {dynamic_timeout:.1f}s.")
                         try:
-                            self._current_process.terminate()
+                            proc.terminate()
                         except Exception:
                             pass
 

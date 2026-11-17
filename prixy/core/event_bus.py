@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
 import time
 from collections import defaultdict
 from dataclasses import dataclass, field
@@ -75,7 +76,7 @@ class EventBus:
 
     def __init__(self) -> None:
         self._subscribers: dict[str, list[EventListener]] = defaultdict(list)
-        self._lock = asyncio.Lock()
+        self._thread_lock = threading.RLock()
         self._loop: asyncio.AbstractEventLoop | None = None
 
     def _get_loop(self) -> asyncio.AbstractEventLoop | None:
@@ -88,21 +89,24 @@ class EventBus:
     def subscribe(self, event_type: Union[EventType, str], listener: EventListener) -> None:
         """Register a callback for a specific event type."""
         key = event_type.value if isinstance(event_type, EventType) else str(event_type)
-        if listener not in self._subscribers[key]:
-            self._subscribers[key].append(listener)
-            logger.debug(f"Subscribed {listener.__name__ if hasattr(listener, '__name__') else listener} to '{key}'")
+        with self._thread_lock:
+            if listener not in self._subscribers[key]:
+                self._subscribers[key].append(listener)
+                logger.debug(f"Subscribed {listener.__name__ if hasattr(listener, '__name__') else listener} to '{key}'")
 
     def unsubscribe(self, event_type: Union[EventType, str], listener: EventListener) -> None:
         """Unregister a callback from an event type."""
         key = event_type.value if isinstance(event_type, EventType) else str(event_type)
-        if listener in self._subscribers[key]:
-            self._subscribers[key].remove(listener)
+        with self._thread_lock:
+            if listener in self._subscribers[key]:
+                self._subscribers[key].remove(listener)
 
     async def publish_async(self, event: Event) -> None:
         """Dispatch an event asynchronously to all registered listeners."""
         self._loop = asyncio.get_running_loop()
         key = event.event_type.value if isinstance(event.event_type, EventType) else str(event.event_type)
-        listeners = list(self._subscribers.get(key, []))
+        with self._thread_lock:
+            listeners = list(self._subscribers.get(key, []))
 
         for listener in listeners:
             try:
@@ -116,7 +120,9 @@ class EventBus:
     def publish(self, event: Event) -> None:
         """Dispatch an event synchronously to sync listeners and schedule async listeners."""
         key = event.event_type.value if isinstance(event.event_type, EventType) else str(event.event_type)
-        listeners = list(self._subscribers.get(key, []))
+        with self._thread_lock:
+            listeners = list(self._subscribers.get(key, []))
+
         current_loop = self._get_loop()
         if current_loop is not None:
             self._loop = current_loop
@@ -129,7 +135,9 @@ class EventBus:
                         if loop is self._get_loop():
                             loop.create_task(listener(event))
                         else:
-                            loop.call_soon_threadsafe(lambda: loop.create_task(listener(event)))
+                            loop.call_soon_threadsafe(
+                                lambda l=listener, ev=event: loop.create_task(l(ev))
+                            )
                     else:
                         asyncio.run(listener(event))
                 else:

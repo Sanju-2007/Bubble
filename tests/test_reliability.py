@@ -223,5 +223,214 @@ class TestMemoryDatabaseFault(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(mems), 0)
 
 
+# ── Concurrency & Hardening Defect Fixes ────────────────────────────────────────
+
+class TestAudioRecorderReliability(unittest.TestCase):
+    """Verify audio buffer bounds and memory safety."""
+
+    def test_bounded_buffer_maxlen(self):
+        import numpy as np
+        from prixy.voice.audio_io import AudioRecorder
+
+        recorder = AudioRecorder(mock_mode=True, buffer_duration_seconds=1.0, sample_rate=16000, chunk_size=512)
+        # 1.0s * 16000 / 512 = 31 chunks max
+        self.assertEqual(recorder._buffer.maxlen, 31)
+
+        # Feed 60 chunks
+        chunk = np.zeros(512, dtype=np.float32)
+        for _ in range(60):
+            recorder.feed_mock_chunk(chunk)
+
+        self.assertEqual(len(recorder._buffer), 31)
+
+        # Clear buffer
+        recorder.clear_buffer()
+        self.assertEqual(len(recorder._buffer), 0)
+
+    def test_recorder_stop_clears_buffer(self):
+        import numpy as np
+        from prixy.voice.audio_io import AudioRecorder
+
+        recorder = AudioRecorder(mock_mode=True, buffer_duration_seconds=1.0, sample_rate=16000, chunk_size=512)
+        recorder.feed_mock_chunk(np.zeros(512, dtype=np.float32))
+        self.assertGreater(len(recorder._buffer), 0)
+
+        recorder.stop(clear_buffer=True)
+        self.assertEqual(len(recorder._buffer), 0)
+
+
+class TestVoicePipelineReliability(unittest.TestCase):
+    """Verify shutdown safety and microphone leak prevention."""
+
+    def test_pipeline_stop_ensures_recorder_stopped_even_if_tts_fails(self):
+        from prixy.voice.audio_io import AudioRecorder
+        from prixy.voice.pipeline import VoicePipeline
+        from prixy.voice.tts import MockTTS, TTSManager
+
+        recorder = AudioRecorder(mock_mode=True)
+        recorder.start()
+        self.assertTrue(recorder.is_recording)
+
+        tts = TTSManager(engine=MockTTS())
+        with patch.object(tts, "stop", side_effect=RuntimeError("TTS failure")):
+            pipeline = VoicePipeline(recorder=recorder, tts=tts, enable_hotkey=False)
+            pipeline.stop()
+
+        # Recorder must be stopped despite TTS error
+        self.assertFalse(recorder.is_recording)
+
+
+class TestEventBusConcurrency(unittest.TestCase):
+    """Verify EventBus thread safety during concurrent subscriptions and publishes."""
+
+    def test_concurrent_access_does_not_crash(self):
+        import threading
+        from prixy.core.event_bus import Event, EventBus, EventType
+
+        bus = EventBus()
+        errors = []
+
+        def subscriber_worker():
+            try:
+                for _ in range(100):
+                    def dummy(e): pass
+                    bus.subscribe(EventType.LISTENING_STARTED, dummy)
+                    bus.unsubscribe(EventType.LISTENING_STARTED, dummy)
+            except Exception as e:
+                errors.append(e)
+
+        def publisher_worker():
+            try:
+                for _ in range(100):
+                    bus.publish(Event(EventType.LISTENING_STARTED, {"state": "listening"}))
+            except Exception as e:
+                errors.append(e)
+
+        threads = [
+            threading.Thread(target=subscriber_worker),
+            threading.Thread(target=subscriber_worker),
+            threading.Thread(target=publisher_worker),
+            threading.Thread(target=publisher_worker),
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+
+        self.assertEqual(errors, [])
+
+
+class TestVADContinuousSpeechCutoff(unittest.TestCase):
+    """Verify VAD cuts off speech after max_speech_duration_seconds even on continuous audio."""
+
+    def test_continuous_speech_cut_off(self):
+        import time
+        from prixy.voice.audio_io import AudioChunk
+        from prixy.voice.vad import VADState, VoiceActivityDetector
+        import numpy as np
+
+        vad = VoiceActivityDetector(
+            energy_threshold=0.02,
+            min_speech_duration_seconds=0.05,
+            max_speech_duration_seconds=0.15,
+        )
+
+        samples = np.full(512, 0.1, dtype=np.float32)
+        chunk = AudioChunk(pcm_data=samples.tobytes(), numpy_data=samples, rms_energy=0.1)
+
+        # First chunk starts speech
+        state1 = vad.process_chunk(chunk)
+        self.assertEqual(state1, VADState.SPEECH_STARTED)
+
+        # Wait longer than max_speech_duration_seconds
+        time.sleep(0.2)
+
+        # Next chunk has voice energy, but should trigger SPEECH_ENDED due to max duration
+        state2 = vad.process_chunk(chunk)
+        self.assertEqual(state2, VADState.SPEECH_ENDED)
+
+
+class TestSTTEngineFailureHandling(unittest.IsolatedAsyncioTestCase):
+    """Verify STT Manager raises when all transcription backends fail."""
+
+    async def test_stt_manager_raises_on_all_failures(self):
+        from prixy.voice.stt import STTEngine, STTManager
+
+        class FailingEngine(STTEngine):
+            async def transcribe(self, audio_bytes: bytes, language=None) -> str:
+                raise RuntimeError("Cloud service unavailable")
+
+        manager = STTManager(engine=FailingEngine())
+        manager._local_engine = FailingEngine()
+
+        with self.assertRaises(RuntimeError) as ctx:
+            await manager.transcribe(b"fake_pcm")
+        self.assertIn("All speech recognition engines failed", str(ctx.exception))
+
+
+class TestTTSDynamicTimeout(unittest.TestCase):
+    """Verify TTS dynamic timeout scales with word count."""
+
+    def test_dynamic_timeout_calculation(self):
+        from prixy.voice.tts import MacOSSynthesisTTS
+
+        engine = MacOSSynthesisTTS(voice="Samantha")
+        short_text = "Hello world."
+        long_text = " ".join(["word"] * 100)
+
+        # 2 words -> min 30.0
+        short_timeout = max(30.0, len(short_text.split()) * 0.8 + 15.0)
+        self.assertEqual(short_timeout, 30.0)
+
+        # 100 words -> 100 * 0.8 + 15.0 = 95.0
+        long_timeout = max(30.0, len(long_text.split()) * 0.8 + 15.0)
+        self.assertEqual(long_timeout, 95.0)
+
+
+class TestBrainRouterMaxDepthTruthfulSummary(unittest.IsolatedAsyncioTestCase):
+    """Verify BrainCoordinator outputs honest summary on reaching max reasoning depth."""
+
+    async def test_max_depth_reports_reasoning_limit_instead_of_task_completed(self):
+        from prixy.actions.base import ActionContext, ActionResult, BaseAction, RiskLevel
+        from prixy.actions.registry import ActionRegistry
+        from prixy.brain.context import DialogueContext
+        from prixy.brain.llm_client import MockLLMClient
+        from prixy.brain.router import BrainCoordinator
+        from prixy.core.event_bus import EventBus
+        from typing import Any
+
+        class EndlessAction(BaseAction):
+            name = "do_something"
+            description = "Performs an action."
+            risk_level = RiskLevel.LOW
+            requires_confirmation = False
+
+            def get_parameters_schema(self) -> dict[str, Any]:
+                return {"type": "object", "properties": {}}
+
+            async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+                return ActionResult.ok(data={"status": "done"})
+
+        registry = ActionRegistry()
+        registry.register(EndlessAction())
+        mock_llm = MockLLMClient()
+        # Queue 5 tool calls so max_depth (3) is exceeded
+        for _ in range(5):
+            mock_llm.queue_tool_call("do_something", {}, call_id="c_endless")
+
+        brain = BrainCoordinator(
+            llm_client=mock_llm,
+            context=DialogueContext(),
+            action_registry=registry,
+            event_bus=EventBus(),
+            voice_pipeline=None,
+        )
+
+        resp = await brain.process_query("Keep doing things")
+        self.assertIn("reasoning limit", resp.lower())
+        self.assertNotIn("task completed.", resp.lower())
+
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -198,6 +198,8 @@ class BrainCoordinator:
 
     async def _run_reasoning_loop(self, max_depth: int = 3) -> str:
         """Run the LLM completion and tool calling cycle."""
+        executed_actions: list[tuple[str, bool, str]] = []
+
         for _ in range(max_depth):
             messages = self.context.get_messages_for_api()
             tools = self.action_registry.get_openai_tools()
@@ -240,6 +242,7 @@ class BrainCoordinator:
                     else:
                         logger.info(f"Executing tool call: '{fn_name}' with args {args}")
                     result = await self.action_registry.execute(fn_name, args, ActionContext())
+                    executed_actions.append((fn_name, result.success, result.message or result.error or ""))
 
                     # If confirmation is required, intercept execution and wait for user reply
                     if result.requires_confirmation:
@@ -268,9 +271,27 @@ class BrainCoordinator:
                 # Loop back to let the LLM generate a natural response incorporating tool results
                 continue
 
-        fallback = "Task completed."
-        await self._respond_to_user(fallback)
-        return fallback
+        # Exhausted max_depth without a final assistant message:
+        # Provide an honest, accurate summary of what actually happened.
+        succeeded = [name for name, ok, _ in executed_actions if ok]
+        failed = [name for name, ok, _ in executed_actions if not ok]
+
+        if succeeded and not failed:
+            succ_str = ", ".join(f"'{name}'" for name in succeeded)
+            summary = f"I completed {succ_str}, but reached my reasoning limit before answering. Please ask if you need more details."
+        elif succeeded and failed:
+            succ_str = ", ".join(f"'{name}'" for name in succeeded)
+            fail_str = ", ".join(f"'{name}'" for name in failed)
+            summary = f"I reached my reasoning limit. Completed: {succ_str}; failed: {fail_str}."
+        elif failed:
+            fail_str = ", ".join(f"'{name}'" for name in failed)
+            summary = f"I reached my reasoning limit and the following actions failed: {fail_str}."
+        else:
+            summary = "I reached my reasoning limit before formulating a complete response. Please try rephrasing your request."
+
+        self.context.add_assistant_message(summary)
+        await self._respond_to_user(summary)
+        return summary
 
     async def _respond_to_user(self, text: str) -> None:
         """Broadcast the final text response and speak it if voice is connected."""

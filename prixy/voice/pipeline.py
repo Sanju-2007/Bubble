@@ -11,6 +11,7 @@ from collections import deque
 import os
 import platform
 import subprocess
+import threading
 import time
 from typing import Optional
 
@@ -57,6 +58,7 @@ class VoicePipeline:
 
         self._is_listening = False
         self._is_speaking = False
+        self._state_lock = threading.RLock()
         self._main_loop: Optional[asyncio.AbstractEventLoop] = None
         try:
             self._main_loop = asyncio.get_running_loop()
@@ -70,11 +72,15 @@ class VoicePipeline:
         # Wire up recorder callback to VAD
         self.recorder.register_callback(self._on_audio_chunk)
 
-        # Wire up EventBus listeners
-        self.event_bus.subscribe(EventType.LISTENING_STARTED, self._handle_listening_started)
-        self.event_bus.subscribe(EventType.SPEAKING_STARTED, self._handle_speaking_started)
-        self.event_bus.subscribe(EventType.SPEAKING_STOPPED, self._handle_speaking_stopped)
-        self.event_bus.subscribe(EventType.SPEAKING_INTERRUPTED, self._handle_speaking_interrupted)
+        # Wire up EventBus listeners and track for clean disposal
+        self._subscribed_events = [
+            (EventType.LISTENING_STARTED, self._handle_listening_started),
+            (EventType.SPEAKING_STARTED, self._handle_speaking_started),
+            (EventType.SPEAKING_STOPPED, self._handle_speaking_stopped),
+            (EventType.SPEAKING_INTERRUPTED, self._handle_speaking_interrupted),
+        ]
+        for ev_type, handler in self._subscribed_events:
+            self.event_bus.subscribe(ev_type, handler)
 
     def _play_wake_chime(self) -> None:
         """Play immediate activation sound on macOS when wake word triggers."""
@@ -94,7 +100,11 @@ class VoicePipeline:
     def _on_hotkey_activated(self) -> None:
         """Triggered from background hotkey thread."""
         logger.info("VoicePipeline received hotkey activation signal.")
-        self.start_listening(play_chime=True)
+        loop = self._main_loop
+        if loop and loop.is_running():
+            loop.call_soon_threadsafe(self.start_listening, True)
+        else:
+            self.start_listening(play_chime=True)
 
     def _handle_listening_started(self, event: Event) -> None:
         """Handle listening request from EventBus."""
@@ -117,9 +127,10 @@ class VoicePipeline:
             self._resume_wake_word_if_idle()
 
     def _resume_wake_word_if_idle(self) -> None:
-        if not self._is_speaking and not self._is_listening:
-            if self.wake_word_manager and self.wake_word_manager.is_enabled:
-                self.wake_word_manager.start()
+        with self._state_lock:
+            if not self._is_speaking and not self._is_listening:
+                if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                    self.wake_word_manager.start()
 
     def _handle_speaking_interrupted(self, event: Event) -> None:
         """Handle speech interruption."""
@@ -128,94 +139,110 @@ class VoicePipeline:
 
     def _on_audio_chunk(self, chunk: AudioChunk) -> None:
         """Process real-time audio chunk through VAD."""
-        if not self._is_listening:
-            self._preroll_buffer.append(chunk.pcm_data)
-            return
+        with self._state_lock:
+            if not self._is_listening:
+                self._preroll_buffer.append(chunk.pcm_data)
+                return
 
-        self._active_utterance_chunks.append(chunk.pcm_data)
+            self._active_utterance_chunks.append(chunk.pcm_data)
+            now = time.time()
+            elapsed = now - self._listening_start_time
 
-        # Silence timeout: if user woke the assistant but stayed silent for > 6 seconds
-        now = time.time()
-        if (now - self._listening_start_time > 6.0) and self.vad.current_state == VADState.SILENCE:
-            logger.info("Voice listening turn timed out with no detected speech.")
-            self.stop_listening()
-            if self.wake_word_manager and self.wake_word_manager.is_enabled:
-                self.wake_word_manager.start()
-            self.event_bus.publish(
-                Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle"}, source="voice")
-            )
-            return
+            # Safeguard 1: Silence timeout (no speech started after 6 seconds)
+            if elapsed > 6.0 and self.vad.current_state == VADState.SILENCE:
+                logger.info("Voice listening turn timed out with no detected speech.")
+                self.stop_listening()
+                if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                    self.wake_word_manager.start()
+                self.event_bus.publish(
+                    Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle", "message": "No speech detected."}, source="voice")
+                )
+                return
 
-        state = self.vad.process_chunk(chunk)
-        if state == VADState.SPEECH_ENDED:
-            logger.info("VAD detected end of user speech. Initiating transcription.")
-            self._finalize_turn()
+            # Safeguard 2: Hard maximum turn duration (continuous speech or noise cap at 15.0 seconds)
+            if elapsed >= 15.0:
+                logger.info(f"Hard maximum turn duration reached ({elapsed:.1f}s). Finalizing turn.")
+                self._finalize_turn()
+                return
+
+            state = self.vad.process_chunk(chunk)
+            if state == VADState.SPEECH_ENDED:
+                logger.info("VAD detected end of user speech. Initiating transcription.")
+                self._finalize_turn()
 
     def start_listening(self, play_chime: bool = False) -> None:
         """Begin listening for user voice command."""
-        if self._is_listening:
-            return
+        with self._state_lock:
+            if self._is_listening:
+                return
 
-        if play_chime:
-            self._play_wake_chime()
+            if play_chime:
+                self._play_wake_chime()
 
-        # Interrupt any speech in progress
-        self.tts.stop()
+            # Interrupt any speech in progress
+            self.tts.stop()
 
-        # Temporarily pause wake-word detection while capturing utterance
-        if self.wake_word_manager:
-            self.wake_word_manager.stop()
+            # Temporarily pause wake-word detection while capturing utterance
+            if self.wake_word_manager:
+                self.wake_word_manager.stop()
 
-        self._is_listening = True
-        # Prepend recent pre-roll buffer so words spoken with wake-word aren't clipped
-        self._active_utterance_chunks = list(self._preroll_buffer)
-        self._preroll_buffer.clear()
-        self._listening_start_time = time.time()
-        self.vad.reset()
+            self._is_listening = True
+            # Prepend recent pre-roll buffer so words spoken with wake-word aren't clipped
+            self._active_utterance_chunks = list(self._preroll_buffer)
+            self._preroll_buffer.clear()
+            self._listening_start_time = time.time()
+            self.vad.reset()
 
-        if not self.recorder._is_recording and not self.recorder.start():
-            self._is_listening = False
-            self._active_utterance_chunks.clear()
-            message = "Microphone unavailable. Check Prixy’s microphone permission and input device."
-            logger.error(message)
+            if not self.recorder._is_recording and not self.recorder.start():
+                self._is_listening = False
+                self._active_utterance_chunks.clear()
+                message = "Microphone unavailable. Check Prixy’s microphone permission and input device."
+                logger.error(message)
+                self.event_bus.publish(
+                    Event(event_type=EventType.ERROR_OCCURRED, payload={"error": message}, source="voice")
+                )
+                self.event_bus.publish(
+                    Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle", "message": message}, source="voice")
+                )
+                return
+
+            logger.info("VoicePipeline is now LISTENING for voice input...")
             self.event_bus.publish(
-                Event(event_type=EventType.ERROR_OCCURRED, payload={"error": message}, source="voice")
+                Event(event_type=EventType.STATE_CHANGED, payload={"state": "listening"}, source="voice")
             )
-            self.event_bus.publish(
-                Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle", "message": message}, source="voice")
-            )
-            return
-
-        logger.info("VoicePipeline is now LISTENING for voice input...")
-
-        self.event_bus.publish(
-            Event(event_type=EventType.STATE_CHANGED, payload={"state": "listening"}, source="voice")
-        )
 
     def stop_listening(self) -> None:
         """Stop listening for speech utterance (keeps mic stream open for wake word)."""
-        if not self._is_listening:
-            return
+        with self._state_lock:
+            if not self._is_listening:
+                return
+            self._is_listening = False
 
-        self._is_listening = False
         logger.info("VoicePipeline stopped listening for utterance.")
-
         self.event_bus.publish(
             Event(event_type=EventType.LISTENING_STOPPED, payload={}, source="voice")
         )
 
     def _finalize_turn(self) -> None:
         """Stop utterance recording, package WAV buffer, and dispatch transcription asynchronously."""
-        self.stop_listening()
-        pcm_bytes = b"".join(self._active_utterance_chunks)
-        self._active_utterance_chunks.clear()
+        with self._state_lock:
+            if not self._is_listening:
+                return
+            self._is_listening = False
 
-        if not pcm_bytes:
-            if self.wake_word_manager and self.wake_word_manager.is_enabled and not self._is_speaking:
-                self.wake_word_manager.start()
-            return
+            if not self._active_utterance_chunks:
+                logger.warning("Voice turn finalized but active utterance buffer was empty.")
+                self.event_bus.publish(
+                    Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle"}, source="voice")
+                )
+                if self.wake_word_manager and self.wake_word_manager.is_enabled and not self._is_speaking:
+                    self.wake_word_manager.start()
+                return
 
-        wav_bytes = pcm_to_wav_bytes(pcm_bytes, self.recorder.sample_rate)
+            raw_pcm = b"".join(self._active_utterance_chunks)
+            self._active_utterance_chunks.clear()
+
+        wav_bytes = pcm_to_wav_bytes(raw_pcm, self.recorder.sample_rate)
 
         # Dispatch onto the main event loop safely across thread boundaries
         if self._main_loop and self._main_loop.is_running():
@@ -245,7 +272,7 @@ class VoicePipeline:
                     )
                 )
             else:
-                logger.info("No audible speech recognized.")
+                logger.info("No audible speech recognized (silence).")
                 self.event_bus.publish(
                     Event(
                         event_type=EventType.STATE_CHANGED,
@@ -254,20 +281,27 @@ class VoicePipeline:
                     )
                 )
         except Exception as e:
-            logger.error(f"Error during voice turn transcription: {e}")
+            logger.error(f"Speech recognition failed: {e}")
             self.event_bus.publish(
                 Event(
                     event_type=EventType.ERROR_OCCURRED,
-                    payload={"error": str(e)},
+                    payload={"error": f"Speech recognition failed: {e}"},
                     source="voice",
                 )
             )
-
+            # Ensure UI returns to ready state on error path with recovery message
+            self.event_bus.publish(
+                Event(
+                    event_type=EventType.STATE_CHANGED,
+                    payload={"state": "idle", "message": "Speech recognition failed. Please try again."},
+                    source="voice",
+                )
+            )
         finally:
-            # Resume wake-word background listening only if not speaking or listening
-            if not self._is_speaking and not self._is_listening:
-                if self.wake_word_manager and self.wake_word_manager.is_enabled:
-                    self.wake_word_manager.start()
+            with self._state_lock:
+                if not self._is_speaking and not self._is_listening:
+                    if self.wake_word_manager and self.wake_word_manager.is_enabled:
+                        self.wake_word_manager.start()
 
     async def speak(self, text: str) -> None:
         """Speak out loud through TTS."""
@@ -301,11 +335,52 @@ class VoicePipeline:
         logger.info("VoicePipeline initialized and ready.")
 
     def stop(self) -> None:
-        """Stop all audio streams and hotkey listeners."""
-        self.stop_listening()
-        self.tts.stop()
+        """Stop all audio streams, TTS, background listeners, and unregister callbacks."""
+        logger.info("VoicePipeline shutting down...")
+
+        # 1. Stop active listening
+        try:
+            self.stop_listening()
+        except Exception as e:
+            logger.warning(f"Error stopping listening during shutdown: {e}")
+
+        # 2. Stop TTS output
+        try:
+            self.tts.stop()
+        except Exception as e:
+            logger.warning(f"Error stopping TTS during shutdown: {e}")
+
+        # 3. Stop wake word manager
         if self.wake_word_manager:
-            self.wake_word_manager.stop()
+            try:
+                self.wake_word_manager.stop()
+            except Exception as e:
+                logger.warning(f"Error stopping wake word manager during shutdown: {e}")
+
+        # 4. Stop hotkey listener
         if self.hotkey_listener:
-            self.hotkey_listener.stop()
-        logger.info("VoicePipeline shutdown.")
+            try:
+                self.hotkey_listener.stop()
+            except Exception as e:
+                logger.warning(f"Error stopping hotkey listener during shutdown: {e}")
+
+        # 5. Unregister audio callback from recorder
+        try:
+            self.recorder.unregister_callback(self._on_audio_chunk)
+        except Exception as e:
+            logger.warning(f"Error unregistering recorder callback: {e}")
+
+        # 6. STOP the recorder hardware stream (ALWAYS guaranteed)
+        try:
+            self.recorder.stop()
+        except Exception as e:
+            logger.error(f"Error stopping microphone recorder: {e}")
+
+        # 7. Unsubscribe all EventBus listeners
+        for ev_type, handler in getattr(self, "_subscribed_events", []):
+            try:
+                self.event_bus.unsubscribe(ev_type, handler)
+            except Exception as e:
+                logger.warning(f"Error unsubscribing event listener: {e}")
+
+        logger.info("VoicePipeline shutdown complete.")

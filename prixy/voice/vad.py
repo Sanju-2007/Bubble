@@ -73,6 +73,15 @@ class VoiceActivityDetector:
 
         elif self._state in (VADState.SPEECH_STARTED, VADState.SPEAKING):
             self._speech_chunks_count += 1
+            speech_duration = now - (self._speech_start_time or now)
+
+            # Check maximum recording duration on EVERY chunk to prevent infinite recording in continuous noise
+            if speech_duration >= self.max_speech_duration_seconds:
+                logger.info(
+                    f"Speech cutoff: maximum recording duration reached ({speech_duration:.2f}s >= {self.max_speech_duration_seconds:.2f}s)."
+                )
+                self._state = VADState.SPEECH_ENDED
+                return self._state
 
             if is_voice:
                 self._last_speech_time = now
@@ -80,13 +89,6 @@ class VoiceActivityDetector:
             else:
                 # User might be pausing or finished speaking
                 time_since_speech = now - (self._last_speech_time or now)
-                speech_duration = now - (self._speech_start_time or now)
-
-                # Check if maximum duration exceeded
-                if speech_duration >= self.max_speech_duration_seconds:
-                    logger.info("Speech cutoff: maximum recording duration reached.")
-                    self._state = VADState.SPEECH_ENDED
-                    return self._state
 
                 # Check if silence threshold exceeded
                 if time_since_speech >= self.silence_duration_seconds:

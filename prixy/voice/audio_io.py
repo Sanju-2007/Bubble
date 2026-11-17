@@ -10,6 +10,7 @@ import asyncio
 import io
 import math
 import struct
+import threading
 import wave
 from collections import deque
 from dataclasses import dataclass
@@ -71,27 +72,35 @@ class AudioRecorder:
         sample_rate: int = DEFAULT_SAMPLE_RATE,
         chunk_size: int = DEFAULT_CHUNK_SIZE,
         mock_mode: bool = False,
+        buffer_duration_seconds: float = 30.0,
     ) -> None:
         self.sample_rate = sample_rate
         self.chunk_size = chunk_size
         self.mock_mode = mock_mode
+        self.buffer_duration_seconds = max(1.0, buffer_duration_seconds)
         self._stream: Optional[sd.InputStream] = None
         self._is_recording = False
         self._chunk_callbacks: list[Callable[[AudioChunk], None]] = []
-        self._buffer: deque[bytes] = deque()
+        self._callbacks_lock = threading.Lock()
+
+        # Fixed bounded ring buffer prevents memory leak during prolonged ambient listening
+        max_chunks = max(10, int(self.buffer_duration_seconds * self.sample_rate / self.chunk_size))
+        self._buffer: deque[bytes] = deque(maxlen=max_chunks)
 
         if self.mock_mode:
             logger.info("AudioRecorder running in mock mode (no physical audio device required).")
 
     def register_callback(self, callback: Callable[[AudioChunk], None]) -> None:
         """Register a subscriber callback that receives each audio chunk."""
-        if callback not in self._chunk_callbacks:
-            self._chunk_callbacks.append(callback)
+        with self._callbacks_lock:
+            if callback not in self._chunk_callbacks:
+                self._chunk_callbacks.append(callback)
 
     def unregister_callback(self, callback: Callable[[AudioChunk], None]) -> None:
         """Remove a chunk subscriber callback."""
-        if callback in self._chunk_callbacks:
-            self._chunk_callbacks.remove(callback)
+        with self._callbacks_lock:
+            if callback in self._chunk_callbacks:
+                self._chunk_callbacks.remove(callback)
 
     def _audio_callback(
         self, indata: np.ndarray, frames: int, time_info: Any, status: sd.CallbackFlags
@@ -116,7 +125,10 @@ class AudioRecorder:
             sample_rate=self.sample_rate,
         )
 
-        for cb in self._chunk_callbacks:
+        with self._callbacks_lock:
+            callbacks = list(self._chunk_callbacks)
+
+        for cb in callbacks:
             try:
                 cb(chunk)
             except Exception as e:
@@ -162,8 +174,19 @@ class AudioRecorder:
             self._is_recording = False
             return False
 
-    def stop(self) -> None:
-        """Stop capturing audio."""
+    @property
+    def is_recording(self) -> bool:
+        """Return whether audio capture is actively running."""
+        return self._is_recording
+
+    def clear_buffer(self) -> None:
+        """Clear recorded audio chunks from buffer to free memory."""
+        self._buffer.clear()
+
+    def stop(self, clear_buffer: bool = True) -> None:
+        """Stop capturing audio and optionally release buffer."""
+        if clear_buffer:
+            self._buffer.clear()
         if not self._is_recording:
             return
 
