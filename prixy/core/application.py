@@ -30,6 +30,7 @@ from prixy.integrations.whatsapp import (
     OpenWhatsAppChatAction,
     SearchContactsAction,
     SendWhatsAppMessageAction,
+    SyncContactsAction,
 )
 from prixy.memory import (
     ForgetMemoryAction,
@@ -175,6 +176,7 @@ class PrixyApplication:
         self.action_registry.register(SearchContactsAction(whatsapp_adapter))
         self.action_registry.register(SendWhatsAppMessageAction(whatsapp_adapter))
         self.action_registry.register(OpenWhatsAppChatAction(whatsapp_adapter))
+        self.action_registry.register(SyncContactsAction(whatsapp_adapter.contact_book))
 
         # Personal Memory Integration
         self.action_registry.register(RememberFactAction(self.memory))

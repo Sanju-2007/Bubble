@@ -57,6 +57,11 @@ def parse_arguments() -> argparse.Namespace:
         help="Add a verified contact for WhatsApp calling and messaging (e.g. --add-contact Mom +1234567890).",
     )
     parser.add_argument(
+        "--sync-contacts",
+        action="store_true",
+        help="Sync contacts from macOS Contacts app into Prixy for WhatsApp calling and messaging.",
+    )
+    parser.add_argument(
         "--no-gui", action="store_true", help="Run headless (no desktop window)."
     )
     return parser.parse_args()
@@ -498,6 +503,21 @@ def main() -> None:
             sys.exit(0)
         except Exception as e:
             print(f"Error adding contact: {e}", file=sys.stderr)
+            sys.exit(1)
+
+    if args.sync_contacts:
+        try:
+            from prixy.integrations.whatsapp.contacts import ContactBookManager
+            print("🔄 Syncing contacts from Apple macOS Contacts app...")
+            mgr = ContactBookManager()
+            added, total, msg = mgr.sync_macos_contacts()
+            if "denied" in msg.lower() or "not granted" in msg.lower():
+                print(f"\n⚠️  {msg}", file=sys.stderr)
+                sys.exit(1)
+            print(f"\n✅ {msg}")
+            sys.exit(0)
+        except Exception as e:
+            print(f"Error syncing contacts: {e}", file=sys.stderr)
             sys.exit(1)
 
     # CLI-only modes

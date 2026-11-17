@@ -63,4 +63,5 @@ logs/*.log
 data/*.db
 data/cache/
 prixy/voice/native/transcribe
+prixy/integrations/whatsapp/native/sync_contacts
 

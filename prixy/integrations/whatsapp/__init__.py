@@ -6,6 +6,7 @@ from prixy.integrations.whatsapp.actions import (
     OpenWhatsAppChatAction,
     SearchContactsAction,
     SendWhatsAppMessageAction,
+    SyncContactsAction,
 )
 from prixy.integrations.whatsapp.base import CallStatus, Contact, WhatsAppAdapter
 from prixy.integrations.whatsapp.contacts import ContactBookManager
@@ -22,5 +23,6 @@ __all__ = [
     "SearchContactsAction",
     "SendWhatsAppMessageAction",
     "OpenWhatsAppChatAction",
+    "SyncContactsAction",
 ]
 

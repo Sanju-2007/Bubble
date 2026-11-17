@@ -351,3 +351,37 @@ class OpenWhatsAppChatAction(BaseAction):
             )
         return ActionResult.fail(error="Failed to open WhatsApp chat.")
 
+
+class SyncContactsAction(BaseAction):
+    """Sync contacts from macOS Contacts app into Prixy for WhatsApp calling and messaging."""
+
+    name = "sync_contacts"
+    description = (
+        "Sync contacts from Apple macOS Contacts app into Prixy's address book for WhatsApp calling and messaging. "
+        "Allows Prixy to recognize all your phone contacts by name."
+    )
+    risk_level = RiskLevel.LOW
+    requires_confirmation = False
+
+    def __init__(self, contact_book: Optional[Any] = None) -> None:
+        from prixy.integrations.whatsapp.contacts import ContactBookManager
+        self.contact_book = contact_book or ContactBookManager()
+
+    def get_parameters_schema(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {},
+        }
+
+    async def execute(self, params: dict[str, Any], context: ActionContext) -> ActionResult:
+        import asyncio
+        loop = asyncio.get_running_loop()
+        added, total, message = await loop.run_in_executor(None, self.contact_book.sync_macos_contacts)
+        if added > 0 or "already up to date" in message.lower() or "successfully" in message.lower():
+            return ActionResult.ok(
+                data={"added": added, "total": total},
+                message=message,
+            )
+        return ActionResult.fail(error=message, message=message)
+
+

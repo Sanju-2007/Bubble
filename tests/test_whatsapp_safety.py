@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from prixy.actions.base import ActionContext
 from prixy.integrations.whatsapp.actions import (
@@ -11,6 +12,7 @@ from prixy.integrations.whatsapp.actions import (
     OpenWhatsAppChatAction,
     SearchContactsAction,
     SendWhatsAppMessageAction,
+    SyncContactsAction,
 )
 from prixy.integrations.whatsapp.base import Contact
 from prixy.integrations.whatsapp.contacts import ContactBookManager
@@ -185,6 +187,55 @@ class TestWhatsAppSafety(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(bad_manager._contacts, [])
         # The file on disk must remain strictly identical and not overwritten with []
         self.assertEqual(damaged_file.read_text(encoding="utf-8"), damaged_content)
+
+    async def test_sync_macos_contacts_success_and_deduplication(self) -> None:
+        import json
+        mock_json = json.dumps([
+            {"name": "Bruce Wayne", "phone_number": "+14155550000", "label": "Work"},
+            {"name": "Clark Kent", "phone_number": "+14155559999", "label": "Mobile"},
+        ])
+        mock_proc = MagicMock()
+        mock_proc.returncode = 0
+        mock_proc.stdout = mock_json
+        mock_proc.stderr = ""
+
+        with patch("platform.system", return_value="Darwin"), \
+             patch("pathlib.Path.exists", return_value=True), \
+             patch("os.access", return_value=True), \
+             patch("subprocess.run", return_value=mock_proc):
+            added, total, msg = self.contact_book.sync_macos_contacts()
+            self.assertEqual(added, 2)
+            self.assertEqual(total, 5)  # 3 original + 2 new
+            self.assertIn("Successfully synced 2 new contacts", msg)
+
+            # Syncing again should deduplicate
+            added2, total2, msg2 = self.contact_book.sync_macos_contacts()
+            self.assertEqual(added2, 0)
+            self.assertEqual(total2, 5)
+            self.assertIn("already up to date", msg2)
+
+    async def test_sync_macos_contacts_permission_denied(self) -> None:
+        mock_proc = MagicMock()
+        mock_proc.returncode = 2
+        mock_proc.stdout = ""
+        mock_proc.stderr = "DENIED: Permission to access Contacts was denied."
+
+        with patch("platform.system", return_value="Darwin"), \
+             patch("pathlib.Path.exists", return_value=True), \
+             patch("os.access", return_value=True), \
+             patch("subprocess.run", return_value=mock_proc):
+            added, total, msg = self.contact_book.sync_macos_contacts()
+            self.assertEqual(added, 0)
+            self.assertIn("Contacts access was not granted", msg)
+
+    async def test_sync_contacts_action(self) -> None:
+        action = SyncContactsAction(self.contact_book)
+        ctx = ActionContext()
+        with patch.object(self.contact_book, "sync_macos_contacts", return_value=(2, 5, "Successfully synced 2 contacts")):
+            res = await action.execute({}, ctx)
+            self.assertTrue(res.success)
+            self.assertEqual(res.data["added"], 2)
+            self.assertIn("Successfully synced", res.message)
 
 
 if __name__ == "__main__":

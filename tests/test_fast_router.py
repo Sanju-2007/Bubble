@@ -50,6 +50,7 @@ class TestFastIntentRouter(unittest.IsolatedAsyncioTestCase):
         self.registry.register(DummyAction("create_reminder"))
         self.registry.register(DummyAction("list_reminders"))
         self.registry.register(DummyAction("get_weather"))
+        self.registry.register(DummyAction("sync_contacts"))
         self.router = FastIntentRouter(self.registry)
 
     def test_music_controls_matching(self) -> None:
@@ -162,6 +163,12 @@ class TestFastIntentRouter(unittest.IsolatedAsyncioTestCase):
         m = self.router.match("show my reminders")
         self.assertIsNotNone(m)
         self.assertEqual(m.action_name, "list_reminders")
+
+    def test_sync_contacts(self) -> None:
+        for phrase in ["sync contacts", "sync my contacts", "import contacts", "refresh contacts"]:
+            m = self.router.match(phrase)
+            self.assertIsNotNone(m, f"Failed on phrase: {phrase}")
+            self.assertEqual(m.action_name, "sync_contacts")
 
     def test_unregistered_action_falls_back_to_none(self) -> None:
         # If play_music is unregistered, matching should return None

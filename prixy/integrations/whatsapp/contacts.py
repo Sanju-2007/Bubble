@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import difflib
 import json
+import os
+import platform
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -73,6 +76,111 @@ class ContactBookManager:
     def list_contacts(self) -> list[Contact]:
         """Return all contacts."""
         return list(self._contacts)
+
+    def sync_macos_contacts(self) -> tuple[int, int, str]:
+        """Import or update contacts from Apple macOS Contacts.app (AddressBook).
+
+        Returns:
+            (added_count, total_count, message_status)
+        """
+        if platform.system() != "Darwin":
+            return (0, len(self._contacts), "macOS Contacts sync is only supported on Apple macOS.")
+
+        binary_path = Path(__file__).resolve().parent / "native" / "sync_contacts"
+        swift_src = Path(__file__).resolve().parent / "native" / "sync_contacts.swift"
+
+        # Auto-compile helper binary if missing
+        if not binary_path.exists() and swift_src.exists():
+            try:
+                os.makedirs("/tmp/clang-cache", exist_ok=True)
+                subprocess.run(
+                    [
+                        "swiftc",
+                        "-module-cache-path",
+                        "/tmp/clang-cache",
+                        "-O",
+                        str(swift_src),
+                        "-o",
+                        str(binary_path),
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                )
+                if binary_path.exists():
+                    os.chmod(binary_path, 0o755)
+            except Exception as e:
+                logger.warning(f"Could not compile sync_contacts Swift helper: {e}")
+
+        if not binary_path.exists() or not os.access(binary_path, os.X_OK):
+            return (0, len(self._contacts), "Could not find or compile the native macOS Contacts sync helper.")
+
+        try:
+            res = subprocess.run(
+                [str(binary_path)],
+                capture_output=True,
+                text=True,
+                timeout=35.0,
+            )
+        except subprocess.TimeoutExpired:
+            return (0, len(self._contacts), "Contacts sync timed out waiting for user permission or response.")
+        except Exception as e:
+            return (0, len(self._contacts), f"Error running contacts sync tool: {e}")
+
+        if res.returncode != 0:
+            err = res.stderr.strip()
+            if "DENIED" in err or "not granted" in err.lower():
+                return (
+                    0,
+                    len(self._contacts),
+                    "macOS Contacts access was not granted. Please enable Contacts permission in System Settings → Privacy & Security → Contacts.",
+                )
+            return (0, len(self._contacts), f"Failed to sync contacts from macOS: {err or 'Unknown error'}")
+
+        raw_output = res.stdout.strip()
+        if not raw_output:
+            return (0, len(self._contacts), "No contacts found in macOS Contacts.")
+
+        try:
+            imported = json.loads(raw_output)
+            if not isinstance(imported, list):
+                return (0, len(self._contacts), "Malformed data received from Contacts helper.")
+        except json.JSONDecodeError as jde:
+            logger.error(f"Failed to parse contacts JSON: {jde}")
+            return (0, len(self._contacts), "Could not parse contact records from macOS Contacts.")
+
+        # Merge with existing contacts (avoid duplicates by name & phone)
+        existing_lookup = {
+            (c.name.lower().strip(), (c.phone_number or "").strip()): c
+            for c in self._contacts
+        }
+        added_count = 0
+
+        for item in imported:
+            if not isinstance(item, dict) or not item.get("name"):
+                continue
+            name = item["name"].strip()
+            phone = item.get("phone_number", "").strip()
+            label = item.get("label", "Mobile").strip()
+
+            key = (name.lower(), phone)
+            if key not in existing_lookup:
+                new_contact = Contact(
+                    name=name,
+                    phone_number=phone if phone else None,
+                    label=label,
+                )
+                self._contacts.append(new_contact)
+                existing_lookup[key] = new_contact
+                added_count += 1
+
+        if added_count > 0:
+            self._save()
+            msg = f"Successfully synced {added_count} new contacts from macOS Contacts ({len(self._contacts)} total)."
+            logger.info(msg)
+            return (added_count, len(self._contacts), msg)
+
+        return (0, len(self._contacts), f"All {len(self._contacts)} contacts are already up to date with macOS Contacts.")
 
     def search_contacts(self, query: str) -> list[Contact]:
         """Search contacts with exact matching and fuzzy fallbacks.

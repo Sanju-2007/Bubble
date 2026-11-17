@@ -179,15 +179,29 @@ class DiagnosticsDialog(QDialog if HAS_PYSIDE else object):  # type: ignore
             "✅  Apple Music: Installed & Automation Ready" if music_ready else "❌  Apple Music: Not detected"
         ))
 
-        # 6. WhatsApp Desktop
+        # 6. WhatsApp Desktop & Contacts
         wa_installed = platform.system() == "Darwin" and Path("/Applications/WhatsApp.app").exists()
         from prixy.integrations.whatsapp.contacts import ContactBookManager
-        contacts_count = len(ContactBookManager().list_contacts())
-        status_layout.addWidget(QLabel(
+        cb_mgr = ContactBookManager()
+        contacts_count = len(cb_mgr.list_contacts())
+
+        wa_row = QHBoxLayout()
+        wa_label = QLabel(
             f"✅  WhatsApp Desktop: Installed ({contacts_count} contacts configured)"
             if wa_installed
             else "❌  WhatsApp Desktop: Not detected"
-        ))
+        )
+        wa_row.addWidget(wa_label, stretch=1)
+
+        sync_btn = QPushButton("Sync Contacts")
+        sync_btn.setStyleSheet(f"background-color: {BG_CARD}; color: {ACCENT_CYAN}; border: 1px solid {BORDER_SUBTLE}; border-radius: 4px; padding: 3px 8px; font-size: 11px;")
+        def _do_sync():
+            added, total, msg = cb_mgr.sync_macos_contacts()
+            wa_label.setText(f"✅  WhatsApp Desktop: Installed ({total} contacts configured)")
+            QMessageBox.information(self, "Contacts Sync", msg)
+        sync_btn.clicked.connect(_do_sync)
+        wa_row.addWidget(sync_btn)
+        status_layout.addLayout(wa_row)
 
         # 7. Reminders
         rem_ready = platform.system() == "Darwin" and any(

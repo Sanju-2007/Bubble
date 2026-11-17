@@ -247,6 +247,21 @@ class FastIntentRouter:
                     params={"contact_name": contact},
                 ))
 
+        # ── 7b. Contacts Sync ─────────────────────────────────────────────
+        if normalized in {
+            "sync contacts",
+            "sync my contacts",
+            "import contacts",
+            "import my contacts",
+            "refresh contacts",
+            "refresh my contacts",
+            "sync address book",
+        }:
+            return self._valid(FastMatch(
+                action_name="sync_contacts",
+                params={},
+            ))
+
         # ── 8. Apple Reminders ────────────────────────────────────────────
         if normalized in {
             "show reminders",

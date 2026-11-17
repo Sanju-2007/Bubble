@@ -14,6 +14,14 @@ if [ ! -f "$NATIVE_STT" ] && command -v swiftc >/dev/null 2>&1; then
     chmod +x "$NATIVE_STT" >/dev/null 2>&1
 fi
 
+# Compile native macOS contacts sync helper if missing
+NATIVE_SYNC="$DIR/prixy/integrations/whatsapp/native/sync_contacts"
+if [ ! -f "$NATIVE_SYNC" ] && command -v swiftc >/dev/null 2>&1; then
+    mkdir -p /tmp/clang-cache
+    swiftc -module-cache-path /tmp/clang-cache -O "$DIR/prixy/integrations/whatsapp/native/sync_contacts.swift" -o "$NATIVE_SYNC" >/dev/null 2>&1
+    chmod +x "$NATIVE_SYNC" >/dev/null 2>&1
+fi
+
 if [ -f "$DIR/.venv/bin/python" ]; then
     exec "$DIR/.venv/bin/python" -m prixy "$@"
 elif [ -f "$DIR/.venv/bin/python3" ]; then
