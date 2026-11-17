@@ -173,8 +173,18 @@ class VoicePipeline:
         self._listening_start_time = time.time()
         self.vad.reset()
 
-        if not self.recorder._is_recording:
-            self.recorder.start()
+        if not self.recorder._is_recording and not self.recorder.start():
+            self._is_listening = False
+            self._active_utterance_chunks.clear()
+            message = "Microphone unavailable. Check Prixy’s microphone permission and input device."
+            logger.error(message)
+            self.event_bus.publish(
+                Event(event_type=EventType.ERROR_OCCURRED, payload={"error": message}, source="voice")
+            )
+            self.event_bus.publish(
+                Event(event_type=EventType.STATE_CHANGED, payload={"state": "idle", "message": message}, source="voice")
+            )
+            return
 
         logger.info("VoicePipeline is now LISTENING for voice input...")
 
@@ -263,6 +273,13 @@ class VoicePipeline:
         """Speak out loud through TTS."""
         await self.tts.speak(text)
 
+    async def trigger_listen_once(self) -> None:
+        """Toggle a single voice turn from the desktop orb."""
+        if self._is_listening:
+            self._finalize_turn()
+            return
+        self.start_listening()
+
     def start(self) -> None:
         """Start background listeners (hotkey and local wake word)."""
         try:
@@ -273,8 +290,14 @@ class VoicePipeline:
         if self.hotkey_listener:
             self.hotkey_listener.start()
         if self.wake_word_manager and self.wake_word_manager.is_enabled:
-            self.recorder.start()
-            self.wake_word_manager.start()
+            if self.recorder.start():
+                self.wake_word_manager.start()
+            else:
+                message = "Ambient listening could not start because the microphone is unavailable."
+                logger.error(message)
+                self.event_bus.publish(
+                    Event(event_type=EventType.ERROR_OCCURRED, payload={"error": message}, source="voice")
+                )
         logger.info("VoicePipeline initialized and ready.")
 
     def stop(self) -> None:

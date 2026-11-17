@@ -74,7 +74,7 @@ class AudioRecorder:
     ) -> None:
         self.sample_rate = sample_rate
         self.chunk_size = chunk_size
-        self.mock_mode = mock_mode or not HAS_SOUNDDEVICE
+        self.mock_mode = mock_mode
         self._stream: Optional[sd.InputStream] = None
         self._is_recording = False
         self._chunk_callbacks: list[Callable[[AudioChunk], None]] = []
@@ -133,6 +133,11 @@ class AudioRecorder:
             logger.info("AudioRecorder started (mock mode).")
             return True
 
+        if not HAS_SOUNDDEVICE:
+            logger.error("Microphone input is unavailable because sounddevice could not be loaded.")
+            self._is_recording = False
+            return False
+
         try:
             self._stream = sd.InputStream(
                 samplerate=self.sample_rate,
@@ -146,10 +151,16 @@ class AudioRecorder:
             logger.info(f"Microphone stream started (rate={self.sample_rate}Hz, chunk={self.chunk_size})")
             return True
         except Exception as e:
-            logger.error(f"Failed to start microphone stream: {e}. Falling back to mock mode.")
-            self.mock_mode = True
-            self._is_recording = True
-            return True
+            logger.error(f"Failed to start microphone stream: {e}")
+            if self._stream is not None:
+                try:
+                    self._stream.close()
+                except Exception:
+                    pass
+                finally:
+                    self._stream = None
+            self._is_recording = False
+            return False
 
     def stop(self) -> None:
         """Stop capturing audio."""

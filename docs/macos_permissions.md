@@ -6,12 +6,12 @@ Prixy integrates deeply with macOS system features to deliver a hands-free perso
 
 ## 1. Microphone Access 🎙️
 
-Prixy needs microphone access for voice commands. Its ambient sound-activity wake trigger is experimental and does not reliably verify the spoken phrase; use the global hotkey or click the orb for predictable activation.
+Prixy needs microphone access for voice commands. The first time it opens the microphone, macOS should ask for permission. If access is denied, Prixy reports that the microphone is unavailable and returns to idle instead of pretending to listen.
 
 ### How to Grant Permission:
 1. When you first launch Prixy, macOS will show a system dialog:  
    > *"Prixy" (or "Terminal" / "Python") would like to access the microphone.*
-2. Click **Allow**.
+2. Click **Allow**. If you launch Prixy from Terminal, grant access to the terminal app shown in the dialog.
 3. If you ever need to check or re-enable it manually:
    - Open **System Settings** → **Privacy & Security** → **Microphone**.
    - Make sure **Terminal**, **iTerm**, or **Prixy** is toggled **ON** (blue).
@@ -22,13 +22,13 @@ Prixy needs microphone access for voice commands. Its ambient sound-activity wak
 
 Prixy provides a global activation hotkey (**`⌘ + Shift + Space`**) so you can invoke Prixy from any application without clicking on the window.
 
-macOS requires **Accessibility** permission to register global hotkeys.
+macOS may require **Accessibility** or **Input Monitoring** permission for global keyboard monitoring, depending on the macOS release and how Prixy was launched. The hotkey listener logs a warning if registration fails. Clicking the orb remains available without this permission.
 
 ### How to Grant Permission:
-1. Open **System Settings** → **Privacy & Security** → **Accessibility**.
+1. Open **System Settings** → **Privacy & Security** → **Accessibility** and **Input Monitoring**.
 2. Click the **`+`** button (you may need to authenticate with Touch ID or your password).
-3. Select your terminal application (**Terminal.app**, **iTerm.app**, or **VS Code**) or `/usr/local/bin/python3`.
-4. Toggle the switch to **ON**.
+3. Select the app that launches Prixy (**Terminal.app**, **iTerm.app**, or Prixy itself).
+4. Toggle it **ON**, then quit and relaunch Prixy if macOS does not apply the permission immediately.
 
 > **Note:** If Accessibility is not enabled, you can still click the floating orb. The ambient wake trigger is experimental.
 
